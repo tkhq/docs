@@ -36,10 +36,15 @@ Before you start, keep the following in mind:
   access, the organization is locked out of root actions. The dashboard labels these quorums
   **Single point of failure** (one root user) or **Lockout risk**. Keep the threshold below the
   number of root users.
+- When the threshold is 1 and there is more than one root user, any single root user can act
+  alone, so one stolen credential is enough to take a root action. The dashboard labels these
+  quorums **Compromise risk**. Keep the threshold at 2 or more.
 - Give every root user more than one credential, such as a second passkey or a security key,
   so that a lost device does not cost them access to their account.
-- The root quorum bypasses [policies](/features/policies/overview) entirely, so add only users
-  who need that level of access.
+- Actions approved by the root quorum bypass [policies](/features/policies/overview), so add
+  only users who need that level of access. A root user's
+  [MFA policies](/features/authentication/mfa/overview) and the scope of their
+  [session profile](/features/authentication/sessions/session-profiles) still apply.
 
 <Warning>
   Always keep at least one root user who can sign in to the dashboard, and keep the threshold
@@ -52,34 +57,34 @@ promote a third user to reach 2/3, then demote that user again.
 
 <Steps>
   <Step title="Open the Team page">
-    In the left navigation, select **Team**. The stats above the list show how many root users your organization has and the current threshold. Next to **Root Quorum**, select **Edit**. Only a user who is already in the root quorum can change it. Anyone else can open the page but cannot edit it, and sees "You must already be part of the root quorum to update it."
+    In the left navigation, select **Team**. The stats above the list show how many root users your organization has and the current threshold. Next to **Root Quorum**, select **Edit**. If you are not a root user, the page opens read-only.
 
     <Frame>
       <img
         src="/images/dashboard/update-root-quorum/01-team-page.png"
-        alt="Open the Team page"
+        alt="The Team page, with the Root Quorum stat reading 2/2 and its Edit link highlighted"
       />
     </Frame>
   </Step>
 
   <Step title="Find the user to promote">
-    The Root Quorum page lists every user in your organization as **Root** or **Basic**. Users labeled **Service User** are API-only and have no dashboard login. Select the Basic user you want to promote.
+    The Root Quorum page lists every user in your organization as **Root** or **Basic**. Select the Basic user you want to promote. A user labeled **Service User** in place of an email address is API-only: if you promote one, it approves root actions through the API, not the dashboard.
 
     <Frame>
       <img
         src="/images/dashboard/update-root-quorum/02-root-quorum-page.png"
-        alt="Find the user to promote"
+        alt="The Root Quorum page listing Developer and Carol as Root and Alice and Bob as Basic, with Bob's row highlighted"
       />
     </Frame>
   </Step>
 
   <Step title="Check the threshold">
-    The user now reads **Root**. **Root Quorum Threshold** is the number of root users who must approve a root action, out of the total. We recommend at least 2/3: a lost credential cannot lock you out, and a stolen one cannot act alone, so **Quorum health** reads **Good to go**. See the [production checklist](/get-started/production-checklist#security) for the full recommendation.
+    The user now reads **Root**. **Root Quorum Threshold** is the number of root users who must approve a root action, out of the total. Promoting a user keeps that number, so 2/2 becomes 2/3 here; raise it if the larger quorum should need more approvals. We recommend at least 2/3, which **Quorum health** marks **Good to go**. See the [production checklist](/get-started/production-checklist#security) for the full recommendation.
 
     <Frame>
       <img
         src="/images/dashboard/update-root-quorum/03-promote-user.png"
-        alt="Check the threshold"
+        alt="Bob marked Root, with the Root Quorum Threshold menu reading 2/3 highlighted and Quorum health reading Good to go"
       />
     </Frame>
   </Step>
@@ -90,7 +95,7 @@ promote a third user to reach 2/3, then demote that user again.
     <Frame>
       <img
         src="/images/dashboard/update-root-quorum/04-save-promotion.png"
-        alt="Save the change"
+        alt="The Root Quorum page with Bob marked Root and the Save changes button highlighted"
       />
     </Frame>
   </Step>
@@ -101,18 +106,18 @@ promote a third user to reach 2/3, then demote that user again.
     <Frame>
       <img
         src="/images/dashboard/update-root-quorum/05-approve-promotion.png"
-        alt="Approve the change"
+        alt="The authenticator dialog with the This Device option highlighted"
       />
     </Frame>
   </Step>
 
   <Step title="Wait for the other approvals">
-    Changing the root quorum is itself a root action. When the current threshold is 2 or more, your approval alone does not apply the change, and the dialog lists who has approved so far. Select **Done**, or select **View Activity** to open the pending update directly. The update stays pending until enough of the other root users approve it; see [Approve or deny a pending activity](/support/dashboard/approve-pending-activity) for how they do that.
+    When the current threshold is 2 or more, your approval alone does not apply the change, and the dialog lists who has approved so far. Select **Done**, or select **View Activity** to open the pending update. It stays pending until enough of the other root users approve it; see [Approve or deny a pending activity](/support/dashboard/approve-pending-activity) for how they do that.
 
     <Frame>
       <img
         src="/images/dashboard/update-root-quorum/06-pending-promotion.png"
-        alt="Wait for the other approvals"
+        alt="The Activity pending approval dialog listing the approvals so far, with the Done button highlighted"
       />
     </Frame>
   </Step>
@@ -123,13 +128,13 @@ promote a third user to reach 2/3, then demote that user again.
     <Frame>
       <img
         src="/images/dashboard/update-root-quorum/07-promoted.png"
-        alt="User promoted"
+        alt="The Team page showing Bob with Root access, with the Root Quorum stat reading 2/3 highlighted"
       />
     </Frame>
   </Step>
 
   <Step title="Demote the user to Basic">
-    Select the root user you want to demote so that they read **Basic**. The threshold follows the smaller quorum, here 2/2, and **Quorum health** changes to **Lockout risk**. When the threshold equals the number of root users, every one of them has to approve, so a single root user who loses access locks the organization out of root actions.
+    Select the root user you want to demote so that they read **Basic**. The threshold number stays the same here too, so 2/3 becomes 2/2, and **Quorum health** changes to **Lockout risk**: every remaining root user now has to approve, so one who loses access locks the organization out of root actions.
 
     <Warning>
       If you demote the only root user who can sign in to the dashboard, the root quorum can no longer be changed from the dashboard. That user can still sign in, but as a Basic user. The service users left in the quorum can only change it back through the [Update root quorum](/api-reference/activities/update-root-quorum) API.
@@ -138,7 +143,7 @@ promote a third user to reach 2/3, then demote that user again.
     <Frame>
       <img
         src="/images/dashboard/update-root-quorum/08-demote-user.png"
-        alt="Demote the user to Basic"
+        alt="Bob marked Basic, with the Root Quorum Threshold menu reading 2/2 highlighted and Quorum health reading Lockout risk"
       />
     </Frame>
   </Step>
@@ -149,29 +154,29 @@ promote a third user to reach 2/3, then demote that user again.
     <Frame>
       <img
         src="/images/dashboard/update-root-quorum/09-save-demotion.png"
-        alt="Save the change"
+        alt="The Root Quorum page with Bob marked Basic and the Save changes button highlighted"
       />
     </Frame>
   </Step>
 
   <Step title="Review the warning">
-    Before it saves, the dashboard asks you to confirm a risky quorum. It appears here because the threshold needs every root user and each of them has only one credential, so one lost passkey or API key is enough to lock the organization out. Giving every root user a second authenticator or API key makes it much less likely that any of them loses access, and the dashboard then stops asking. The quorum still depends on every root user being available, though: only a threshold below the number of root users removes the lockout risk, and the [production checklist](/get-started/production-checklist#security) recommends at least 2/3. The dashboard asks for the same confirmation when there is a single root user, or a threshold of 1 with several root users. To change the quorum, select **Keep editing**. To save it as it is, select **Continue anyway**.
+    Before it saves, the dashboard asks you to confirm a risky quorum. Here every root user has to approve and each of them has only one credential, so one lost passkey or API key locks the organization out. The dashboard asks the same when there is a single root user, or a threshold of 1 with several root users. To change the quorum, select **Keep editing**. To save it as it is, select **Continue anyway**.
 
     <Frame>
       <img
         src="/images/dashboard/update-root-quorum/10-confirm-demotion.png"
-        alt="Review the warning"
+        alt="The Confirm Risky Root Quorum dialog with the Continue anyway button highlighted"
       />
     </Frame>
   </Step>
 
   <Step title="User demoted">
-    Approve with your authenticator, then wait for the other root users to [approve the pending update](/support/dashboard/approve-pending-activity). The Team page then shows the user's access level as **Basic**, and they are no longer counted under **Root Users**.
+    Approve with your authenticator and wait for the other root users to approve the update, as you did for the promotion. The Team page then shows the user's access level as **Basic**, and they are no longer counted under **Root Users**.
 
     <Frame>
       <img
         src="/images/dashboard/update-root-quorum/11-demoted.png"
-        alt="User demoted"
+        alt="The Team page showing Bob with Basic access and the Root Quorum stat reading 2/2"
       />
     </Frame>
   </Step>
