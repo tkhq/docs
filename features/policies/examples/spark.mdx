@@ -12,6 +12,13 @@ Spark flow.
 The examples below use `.all()` when an activity contains multiple leaves, signatures, or operator
 recipients. Checking only one list index can leave other items in the same request unconstrained.
 
+<Warning>
+  Restricting `sign_with` to a `sparkrt` address does not limit signing to regtest. A mainnet
+  account with the same account number in the same wallet shares its keys, so signatures produced
+  under a regtest-only policy are also valid on mainnet. See
+  [Mainnet and regtest accounts share keys](/features/networks/spark#mainnet-and-regtest-accounts-share-keys).
+</Warning>
+
 ## Transfer preparation
 
 #### Allow a delegated user to prepare transfers only to approved receivers
@@ -129,7 +136,7 @@ approved operator set.
 
 ## Key exports
 
-Spark wallet accounts separate key roles by derivation path, under coin type `8797555'`:
+Spark wallet accounts separate key roles by derivation path, under the BIP-32 purpose `8797555'`:
 
 - Identity key: `m/8797555'/<account>'/0'`
 - Signing (leaf) keys: `m/8797555'/<account>'/1'/<index>'`
@@ -142,10 +149,11 @@ without exposing any other key.
 
 #### Allow exporting only static deposit keys
 
-This policy matches only fully hardened four-component paths with coin type `8797555` and purpose
-`3`, so the delegated user can export static deposit keys and nothing else. It never matches the
-identity key (`0'`), the signing leaf keys (`1'/<index>'`), or accounts of other wallets. It also
-never grants seed export: exporting the wallet seed is a separate activity (`EXPORT_WALLET`).
+This policy matches only fully hardened four-component paths with purpose `8797555` and key type
+`3` in the wallet `<SPARK_WALLET_ID>`, so the delegated user can export that wallet's static deposit
+keys and nothing else. It never matches the identity key (`0'`), the signing leaf keys
+(`1'/<index>'`), or accounts of other wallets. It also never grants seed export: exporting the
+wallet seed is a separate activity (`EXPORT_WALLET`).
 
 ```json
 {
@@ -153,9 +161,14 @@ never grants seed export: exporting the wallet seed is a separate activity (`EXP
   "notes": "",
   "effect": "EFFECT_ALLOW",
   "consensus": "approvers.any(user, user.id == '<DELEGATED_USER_ID>')",
-  "condition": "activity.kind == 'EXPORT_WALLET_ACCOUNT' && wallet_account.path_indexes.count() == 4 && wallet_account.path_indexes[0] == 8797555 && wallet_account.path_indexes[2] == 3 && wallet_account.path_hardened.all(h, h == true)"
+  "condition": "activity.kind == 'EXPORT_WALLET_ACCOUNT' && wallet.id == '<SPARK_WALLET_ID>' && wallet_account.path_indexes.count() == 4 && wallet_account.path_indexes[0] == 8797555 && wallet_account.path_indexes[2] == 3 && wallet_account.path_hardened.all(h, h == true)"
 }
 ```
+
+<Warning>
+  Include the `wallet.id` clause. Without it, the policy matches the static deposit keys of every
+  wallet in the organization, because all Spark wallets use the same derivation paths.
+</Warning>
 
 <Note>
   The `wallet_account.path_indexes` and `wallet_account.path_hardened` fields are set only for
