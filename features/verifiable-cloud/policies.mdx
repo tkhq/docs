@@ -1,0 +1,122 @@
+---
+title: "TVC policies"
+og:image: "https://docs.turnkey.com/images/tee-social-preview.png"
+description: "Control who can create, deploy, and delete TVC apps with Turnkey policies, and scope policies to a specific app."
+sidebarTitle: "Policies"
+---
+
+Creating an app, creating a deployment, approving a manifest, and every other TVC operation is a Turnkey activity. That means the same [policies](/features/policies/overview) and [root quorum](/features/users/root-quorum) that govern the rest of your organization also govern TVC.
+
+This page lists the TVC activities you can target in a policy, shows how to scope a policy to one app, and provides example policies.
+
+## How policies apply to TVC
+
+- A non-root user can run a TVC activity only when a policy allows it.
+- A request that meets the root quorum is allowed before policies are evaluated.
+- A policy can require consensus, so that a TVC activity needs approval from several users before it runs.
+
+See the [policy overview](/features/policies/overview) for how policies are evaluated and the [policy language reference](/features/policies/language) for the full syntax.
+
+## TVC activities
+
+Target a TVC activity with `activity.kind`, or target a group of them with `activity.resource` and `activity.action`.
+
+| Operation | `activity.kind` | `activity.resource` | `activity.action` | App-specific |
+| :--- | :--- | :--- | :--- | :--- |
+| Create an app | `CREATE_TVC_APP` | `TVC_APP` | `CREATE` | No |
+| Direct traffic to a deployment | `UPDATE_TVC_APP_LIVE_DEPLOYMENT` | `TVC_APP` | `UPDATE` | No |
+| Delete an app and its deployments | `DELETE_TVC_APP_AND_DEPLOYMENTS` | `TVC_APP` | `DELETE` | Yes |
+| Create a deployment | `CREATE_TVC_DEPLOYMENT` | `TVC_DEPLOYMENT` | `CREATE` | Yes |
+| Approve a deployment manifest | `CREATE_TVC_MANIFEST_APPROVALS` | `TVC_DEPLOYMENT` | `UPDATE` | No |
+| Restore a deployment | `RESTORE_TVC_DEPLOYMENT` | `TVC_DEPLOYMENT` | `UPDATE` | No |
+| Post a Quorum Key share | `POST_TVC_QUORUM_KEY_SHARE` | `TVC_DEPLOYMENT` | `UPDATE` | No |
+| Delete a deployment | `DELETE_TVC_DEPLOYMENT` | `TVC_DEPLOYMENT` | `DELETE` | No |
+| Create an operator | `CREATE_TVC_OPERATOR` | `TVC_OPERATOR` | `CREATE` | No |
+| Create a Quorum Key | `CREATE_TVC_QUORUM_KEY` | `TVC_QUORUM_KEY` | `CREATE` | No |
+| Re-encrypt a Quorum Key share | `RE_ENCRYPT_TVC_QUORUM_KEY_SHARE` | `TVC_QUORUM_KEY` | `ENCRYPT` | No |
+
+The **App-specific** column shows which activities expose the app ID to policies. See [Scope a policy to a specific app](#scope-a-policy-to-a-specific-app).
+
+## Scope a policy to a specific app
+
+To write a policy that applies to one app, match its ID with `activity.params.tvc_app_id`. This lets a single organization hold production and non-production apps under different rules: for example, a permissive policy for a staging app, while the production app stays behind stricter policies or consensus.
+
+```json
+{
+  "policyName": "Allow deployments to the staging app",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.any(user, user.id == '<USER_ID>')",
+  "condition": "activity.kind in ['CREATE_TVC_DEPLOYMENT', 'DELETE_TVC_APP_AND_DEPLOYMENTS'] && activity.params.tvc_app_id == '<STAGING_APP_UUID>'"
+}
+```
+
+### Limitations
+
+`tvc_app_id` is available for two activity types only: `ACTIVITY_TYPE_CREATE_TVC_DEPLOYMENT` and `ACTIVITY_TYPE_DELETE_TVC_APP_AND_DEPLOYMENTS`. Activities that act on a deployment or a manifest, such as directing traffic, deleting or restoring a deployment, and approving a manifest, do not expose the app ID, so a policy cannot scope them to one app. If you need full separation between environments today, use a separate organization for each.
+
+<Warning>
+  Keep app-specific conditions in their own policy. A condition that reads `activity.params.tvc_app_id` causes an evaluation error on any activity that does not expose it, and a policy with an evaluation error is skipped. Because `&&` and `||` do not short-circuit, combining an app-specific clause with another TVC activity in one condition means the policy never applies to that other activity. See [Evaluation errors and short-circuiting](/features/policies/language#evaluation-errors-and-short-circuiting).
+</Warning>
+
+## Example policies
+
+Replace the placeholders with your own user, user tag, and app IDs.
+
+#### Allow a user to deploy to a staging app
+
+```json
+{
+  "policyName": "Allow user <USER_ID> to deploy to the staging app",
+  "notes": "",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.any(user, user.id == '<USER_ID>')",
+  "condition": "activity.kind == 'CREATE_TVC_DEPLOYMENT' && activity.params.tvc_app_id == '<STAGING_APP_UUID>'"
+}
+```
+
+#### Require two approvers to deploy to a production app
+
+This policy allows a deployment to the production app only after two users with the given tag approve it.
+
+```json
+{
+  "policyName": "Require two approvers with user_tag <USER_TAG_ID> to deploy to the production app",
+  "notes": "",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.filter(user, user.tags.contains('<USER_TAG_ID>')).count() >= 2",
+  "condition": "activity.kind == 'CREATE_TVC_DEPLOYMENT' && activity.params.tvc_app_id == '<PRODUCTION_APP_UUID>'"
+}
+```
+
+#### Deny deleting a production app
+
+This policy stops non-root users from deleting the production app and its deployments, even if another policy allows it.
+
+```json
+{
+  "policyName": "Deny deleting the production app",
+  "notes": "",
+  "effect": "EFFECT_DENY",
+  "condition": "activity.kind == 'DELETE_TVC_APP_AND_DEPLOYMENTS' && activity.params.tvc_app_id == '<PRODUCTION_APP_UUID>'"
+}
+```
+
+#### Allow operators to approve deployment manifests
+
+Manifest approvals do not expose the app ID, so this policy applies to every app in the organization.
+
+```json
+{
+  "policyName": "Allow user_tag <USER_TAG_ID> to approve deployment manifests",
+  "notes": "",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.any(user, user.tags.contains('<USER_TAG_ID>'))",
+  "condition": "activity.kind == 'CREATE_TVC_MANIFEST_APPROVALS'"
+}
+```
+
+## Related
+
+- [Policy language reference](/features/policies/language#activity-parameters): every activity parameter available to policy conditions.
+- [Access control examples](/features/policies/examples/access-control): general policy examples for users, tags, and consensus.
+- [Managing TVC apps and deployments](/features/verifiable-cloud/managing-apps-and-deployments): the operations these policies govern.
