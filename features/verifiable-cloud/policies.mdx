@@ -16,6 +16,7 @@ This page lists the TVC activities you can target in a policy, shows how to scop
 - A non-root user can run a TVC activity only when a policy allows it.
 - A request that meets the root quorum is allowed before policies are evaluated.
 - A policy can require consensus, so that a TVC activity needs approval from several users before it runs.
+- A policy can be limited to a time window with the optional `time` field. See [Time-based policies](/features/policies/time-based-policies).
 
 See the [policy overview](/features/policies/overview) for how policies are evaluated and the [policy language reference](/features/policies/language) for the full syntax.
 
@@ -37,24 +38,25 @@ Target a TVC activity with `activity.kind`, or target a group of them with `acti
 | Create a Quorum Key | `CREATE_TVC_QUORUM_KEY` | `TVC_QUORUM_KEY` | `CREATE` | None |
 | Re-encrypt a Quorum Key share | `RE_ENCRYPT_TVC_QUORUM_KEY_SHARE` | `TVC_QUORUM_KEY` | `ENCRYPT` | `app_quorum_key`, `operator_encrypt_key`, `operator_sign_key` |
 
-The **Policy parameters** column lists the request fields each activity exposes to policy conditions through `activity.params`. Only `tvc_app_id` identifies an app. See [Scope a policy to a specific app](#scope-a-policy-to-a-specific-app).
+The **Policy parameters** column lists the request fields each activity exposes to policy conditions through `activity.params`. `tvc_app_id` identifies an app, and `app_quorum_key` identifies an app's Quorum Key when re-encrypting a share. See [Scope a policy to a specific app](#scope-a-policy-to-a-specific-app).
 
 ## Scope a policy to a specific app
 
-To write a policy that applies to one app, match its ID with `activity.params.tvc_app_id`. This lets a single organization hold production and non-production apps under different rules: for example, a permissive policy for a staging app, while the production app stays behind stricter policies or consensus.
+To write a policy that applies to one app, match its ID with `activity.params.tvc_app_id`. This lets a single organization apply different rules to different apps. For example, if you run one app for production and another for testing, you can give the testing app a permissive policy while the production app stays behind stricter policies or consensus.
 
 ```json
 {
-  "policyName": "Allow deployments to the staging app",
+  "policyName": "Allow deployments for app <APP_UUID>",
+  "notes": "",
   "effect": "EFFECT_ALLOW",
   "consensus": "approvers.any(user, user.id == '<USER_ID>')",
-  "condition": "activity.kind in ['CREATE_TVC_DEPLOYMENT', 'DELETE_TVC_APP_AND_DEPLOYMENTS'] && activity.params.tvc_app_id == '<STAGING_APP_UUID>'"
+  "condition": "activity.kind in ['CREATE_TVC_DEPLOYMENT', 'DELETE_TVC_APP_AND_DEPLOYMENTS'] && activity.params.tvc_app_id == '<APP_UUID>'"
 }
 ```
 
 ### Limitations
 
-`tvc_app_id` is available for two activity types only: `ACTIVITY_TYPE_CREATE_TVC_DEPLOYMENT` and `ACTIVITY_TYPE_DELETE_TVC_APP_AND_DEPLOYMENTS`. Activities that act on a deployment or a manifest, such as directing traffic, deleting or restoring a deployment, and approving a manifest, do not expose the app ID, so a policy cannot scope them to one app. If you need full separation between environments today, use a separate organization for each.
+`tvc_app_id` is available for two activity types only: `ACTIVITY_TYPE_CREATE_TVC_DEPLOYMENT` and `ACTIVITY_TYPE_DELETE_TVC_APP_AND_DEPLOYMENTS`. Activities that act on a deployment or a manifest, such as directing traffic, deleting or restoring a deployment, and approving a manifest, do not expose the app ID, so a policy cannot scope them to one app. If you need every activity separated between two apps today, create them in separate organizations.
 
 <Warning>
   Keep app-specific conditions in their own policy. A condition that reads `activity.params.tvc_app_id` causes an evaluation error on any activity that does not expose it, and a policy with an evaluation error is skipped. Because `&&` and `||` do not short-circuit, combining an app-specific clause with another TVC activity in one condition means the policy never applies to that other activity. See [Evaluation errors and short-circuiting](/features/policies/language#evaluation-errors-and-short-circuiting).
