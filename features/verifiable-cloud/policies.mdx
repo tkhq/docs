@@ -5,6 +5,8 @@ description: "Control who can create, deploy, and delete TVC apps with Turnkey p
 sidebarTitle: "Policies"
 ---
 
+import TvcPolicyExamples from "/snippets/shared/tvc-policy-examples.mdx";
+
 Creating an app, creating a deployment, approving a manifest, and every other TVC operation is a Turnkey activity. That means the same [policies](/features/policies/overview) and [root quorum](/features/users/root-quorum) that govern the rest of your organization also govern TVC.
 
 This page lists the TVC activities you can target in a policy, shows how to scope a policy to one app, and provides example policies.
@@ -21,21 +23,21 @@ See the [policy overview](/features/policies/overview) for how policies are eval
 
 Target a TVC activity with `activity.kind`, or target a group of them with `activity.resource` and `activity.action`.
 
-| Operation | `activity.kind` | `activity.resource` | `activity.action` | App-specific |
+| Operation | `activity.kind` | `activity.resource` | `activity.action` | Policy parameters |
 | :--- | :--- | :--- | :--- | :--- |
-| Create an app | `CREATE_TVC_APP` | `TVC_APP` | `CREATE` | No |
-| Direct traffic to a deployment | `UPDATE_TVC_APP_LIVE_DEPLOYMENT` | `TVC_APP` | `UPDATE` | No |
-| Delete an app and its deployments | `DELETE_TVC_APP_AND_DEPLOYMENTS` | `TVC_APP` | `DELETE` | Yes |
-| Create a deployment | `CREATE_TVC_DEPLOYMENT` | `TVC_DEPLOYMENT` | `CREATE` | Yes |
-| Approve a deployment manifest | `CREATE_TVC_MANIFEST_APPROVALS` | `TVC_DEPLOYMENT` | `UPDATE` | No |
-| Restore a deployment | `RESTORE_TVC_DEPLOYMENT` | `TVC_DEPLOYMENT` | `UPDATE` | No |
-| Post a Quorum Key share | `POST_TVC_QUORUM_KEY_SHARE` | `TVC_DEPLOYMENT` | `UPDATE` | No |
-| Delete a deployment | `DELETE_TVC_DEPLOYMENT` | `TVC_DEPLOYMENT` | `DELETE` | No |
-| Create an operator | `CREATE_TVC_OPERATOR` | `TVC_OPERATOR` | `CREATE` | No |
-| Create a Quorum Key | `CREATE_TVC_QUORUM_KEY` | `TVC_QUORUM_KEY` | `CREATE` | No |
-| Re-encrypt a Quorum Key share | `RE_ENCRYPT_TVC_QUORUM_KEY_SHARE` | `TVC_QUORUM_KEY` | `ENCRYPT` | No |
+| Create an app | `CREATE_TVC_APP` | `TVC_APP` | `CREATE` | None |
+| Direct traffic to a deployment | `UPDATE_TVC_APP_LIVE_DEPLOYMENT` | `TVC_APP` | `UPDATE` | None |
+| Delete an app and its deployments | `DELETE_TVC_APP_AND_DEPLOYMENTS` | `TVC_APP` | `DELETE` | `tvc_app_id` |
+| Create a deployment | `CREATE_TVC_DEPLOYMENT` | `TVC_DEPLOYMENT` | `CREATE` | `tvc_app_id` |
+| Approve a deployment manifest | `CREATE_TVC_MANIFEST_APPROVALS` | `TVC_DEPLOYMENT` | `UPDATE` | None |
+| Restore a deployment | `RESTORE_TVC_DEPLOYMENT` | `TVC_DEPLOYMENT` | `UPDATE` | None |
+| Post a Quorum Key share | `POST_TVC_QUORUM_KEY_SHARE` | `TVC_DEPLOYMENT` | `UPDATE` | None |
+| Delete a deployment | `DELETE_TVC_DEPLOYMENT` | `TVC_DEPLOYMENT` | `DELETE` | None |
+| Create an operator | `CREATE_TVC_OPERATOR` | `TVC_OPERATOR` | `CREATE` | None |
+| Create a Quorum Key | `CREATE_TVC_QUORUM_KEY` | `TVC_QUORUM_KEY` | `CREATE` | None |
+| Re-encrypt a Quorum Key share | `RE_ENCRYPT_TVC_QUORUM_KEY_SHARE` | `TVC_QUORUM_KEY` | `ENCRYPT` | `app_quorum_key`, `operator_encrypt_key`, `operator_sign_key` |
 
-The **App-specific** column shows which activities expose the app ID to policies. See [Scope a policy to a specific app](#scope-a-policy-to-a-specific-app).
+The **Policy parameters** column lists the request fields each activity exposes to policy conditions through `activity.params`. Only `tvc_app_id` identifies an app. See [Scope a policy to a specific app](#scope-a-policy-to-a-specific-app).
 
 ## Scope a policy to a specific app
 
@@ -60,60 +62,7 @@ To write a policy that applies to one app, match its ID with `activity.params.tv
 
 ## Example policies
 
-Replace the placeholders with your own user, user tag, and app IDs.
-
-#### Allow a user to deploy to a staging app
-
-```json
-{
-  "policyName": "Allow user <USER_ID> to deploy to the staging app",
-  "notes": "",
-  "effect": "EFFECT_ALLOW",
-  "consensus": "approvers.any(user, user.id == '<USER_ID>')",
-  "condition": "activity.kind == 'CREATE_TVC_DEPLOYMENT' && activity.params.tvc_app_id == '<STAGING_APP_UUID>'"
-}
-```
-
-#### Require two approvers to deploy to a production app
-
-This policy allows a deployment to the production app only after two users with the given tag approve it.
-
-```json
-{
-  "policyName": "Require two approvers with user_tag <USER_TAG_ID> to deploy to the production app",
-  "notes": "",
-  "effect": "EFFECT_ALLOW",
-  "consensus": "approvers.filter(user, user.tags.contains('<USER_TAG_ID>')).count() >= 2",
-  "condition": "activity.kind == 'CREATE_TVC_DEPLOYMENT' && activity.params.tvc_app_id == '<PRODUCTION_APP_UUID>'"
-}
-```
-
-#### Deny deleting a production app
-
-This policy stops non-root users from deleting the production app and its deployments, even if another policy allows it.
-
-```json
-{
-  "policyName": "Deny deleting the production app",
-  "notes": "",
-  "effect": "EFFECT_DENY",
-  "condition": "activity.kind == 'DELETE_TVC_APP_AND_DEPLOYMENTS' && activity.params.tvc_app_id == '<PRODUCTION_APP_UUID>'"
-}
-```
-
-#### Allow operators to approve deployment manifests
-
-Manifest approvals do not expose the app ID, so this policy applies to every app in the organization.
-
-```json
-{
-  "policyName": "Allow user_tag <USER_TAG_ID> to approve deployment manifests",
-  "notes": "",
-  "effect": "EFFECT_ALLOW",
-  "consensus": "approvers.any(user, user.tags.contains('<USER_TAG_ID>'))",
-  "condition": "activity.kind == 'CREATE_TVC_MANIFEST_APPROVALS'"
-}
-```
+<TvcPolicyExamples />
 
 ## Related
 

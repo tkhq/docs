@@ -1,0 +1,54 @@
+Replace the placeholders with your own user, user tag, and app IDs.
+
+#### Allow a user to deploy to a staging app
+
+```json
+{
+  "policyName": "Allow user <USER_ID> to deploy to the staging app",
+  "notes": "",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.any(user, user.id == '<USER_ID>')",
+  "condition": "activity.kind == 'CREATE_TVC_DEPLOYMENT' && activity.params.tvc_app_id == '<STAGING_APP_UUID>'"
+}
+```
+
+#### Require two approvers to deploy to a production app
+
+This policy allows a deployment to the production app only after two users with the given tag approve it.
+
+```json
+{
+  "policyName": "Require two approvers with user_tag <USER_TAG_ID> to deploy to the production app",
+  "notes": "",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.filter(user, user.tags.contains('<USER_TAG_ID>')).count() >= 2",
+  "condition": "activity.kind == 'CREATE_TVC_DEPLOYMENT' && activity.params.tvc_app_id == '<PRODUCTION_APP_UUID>'"
+}
+```
+
+#### Deny deleting a production app
+
+This policy stops non-root users from deleting the production app and its deployments, even if another policy allows it.
+
+```json
+{
+  "policyName": "Deny deleting the production app",
+  "notes": "",
+  "effect": "EFFECT_DENY",
+  "condition": "activity.kind == 'DELETE_TVC_APP_AND_DEPLOYMENTS' && activity.params.tvc_app_id == '<PRODUCTION_APP_UUID>'"
+}
+```
+
+#### Allow operators to approve deployment manifests
+
+Manifest approvals do not expose the app ID, so this policy applies to every app in the organization.
+
+```json
+{
+  "policyName": "Allow user_tag <USER_TAG_ID> to approve deployment manifests",
+  "notes": "",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.any(user, user.tags.contains('<USER_TAG_ID>'))",
+  "condition": "activity.kind == 'CREATE_TVC_MANIFEST_APPROVALS'"
+}
+```
