@@ -686,10 +686,10 @@ because the activity does not have that data, the other side can still decide th
 
 | One side | Operator | Other side | Result |
 | --- | --- | --- | --- |
-| `true` | `\|\|` | error | `true` |
-| `false` | `&&` | error | `false` |
-| `false` | `\|\|` | error | evaluation error |
-| `true` | `&&` | error | evaluation error |
+| `true` | `\|\|` | missing data | `true` |
+| `false` | `&&` | missing data | `false` |
+| `false` | `\|\|` | missing data | evaluation error |
+| `true` | `&&` | missing data | evaluation error |
 
 The order of the two sides does not matter.
 
@@ -708,6 +708,13 @@ For example, the condition `wallet.id == '<WALLET_ID>' || private_key.id == '<PR
 is `true` when you sign with `<WALLET_ID>`: the activity does not populate `private_key`, but the
 `wallet.id` side decides the result. When you sign with another wallet, the `wallet.id` side is
 `false`, so the condition causes an evaluation error and the policy is skipped.
+
+These rules apply to policy conditions. [Session profile](/features/authentication/sessions/session-profiles)
+scopes do not use them: an evaluation error on either side of `&&` or `||` in a scope denies the
+request, so a scope that uses keywords from two chains, such as
+`eth.tx.value > 0 || solana.tx.transfers.count() > 0`, denies requests on both chains.
+[MFA policy](/features/authentication/mfa/overview#evaluation-order) conditions handle some errors
+differently too.
 
 ### Example: one policy for two activities
 
@@ -754,9 +761,11 @@ We recommend writing one policy for each activity instead:
   allowlist, in one policy joined with `&&`.
 - Do not join clauses for different activities with `||`. Write a separate policy for each activity.
 - A `DENY` policy that uses a keyword that only some activities populate has no effect on the other
-  activities. For example, a `DENY` policy with the condition
-  `eth.eip_7702_authorization.chain_id == 0` does not deny anything that
-  `ACTIVITY_TYPE_SIGN_RAW_PAYLOADS` signs.
+  activities, unless the other side of `||` is `true` for them. For example, a `DENY` policy with
+  the condition `eth.eip_7702_authorization.chain_id == 0` does not deny anything that
+  `ACTIVITY_TYPE_SIGN_RAW_PAYLOADS` signs, but one with the condition
+  `wallet.id == '<WALLET_ID>' || eth.eip_7702_authorization.chain_id == 0` denies every
+  `ACTIVITY_TYPE_SIGN_RAW_PAYLOADS` request that signs with that wallet.
 
 ## Limits
 
