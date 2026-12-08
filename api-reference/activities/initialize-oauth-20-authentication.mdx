@@ -1,27 +1,202 @@
 ---
 title: "Initialize OAuth 2.0 authentication"
-description: "Create a signed enclave encryption target for an OAuth 2.0 authentication exchange."
+description: "Create an encryption target for confidential OAuth 2.0 authentication inputs."
 ---
 
-`POST https://api.turnkey.com/public/v1/submit/init_oauth2_authenticate`
+import { Authorizations } from "/snippets/api/authorizations.mdx";
+import { H3Bordered } from "/snippets/h3-bordered.mdx";
+import { NestedParam } from "/snippets/nested-param.mdx";
+import { EndpointPath } from "/snippets/api/endpoint.mdx";
 
-Use normal signed [API authentication](/api-reference/overview/stamps). Submit under the parent organization that owns the credential. This returns an encryption target, not an OIDC token or session.
+<EndpointPath type="submit" path="init_oauth2_authenticate" />
 
-## Request body
+<Authorizations />
 
-| Field | Required | Value |
-| --- | --- | --- |
-| `type` | Yes | `ACTIVITY_TYPE_INIT_OAUTH2_AUTHENTICATE` |
-| `timestampMs` | Yes | Current Unix timestamp in milliseconds, as a string |
-| `organizationId` | Yes | Parent organization UUID |
-| `parameters.oauth2CredentialId` | Yes | OAuth credential UUID belonging to that parent |
-| `parameters.encryptionSuite` | Yes | `TRANSPORT_ENCRYPTION_SUITE_ENCLAVE_ENCRYPT_V2`, the only suite accepted for OAuth 2.0. It binds the ciphertext to the credential ID. |
-| `generateAppProofs` | No | Boolean requesting App Proofs |
+<H3Bordered text="Body" />
 
-## Result
+<ParamField body="type" type="enum<string>" required={true}>
 
-A completed activity contains `activity.result.initOauth2AuthenticateResult.enclaveTargetMessage`: the signed TLS Fetcher target message. SDKs may unwrap this result.
+Enum options: `ACTIVITY_TYPE_INIT_OAUTH2_AUTHENTICATE`
+</ParamField>
 
-A target completes one exchange and expires after five minutes. Initialize a new target for each login attempt, near the code exchange, then verify and encrypt on the client using a supported helper. Keep the organization and credential consistent when submitting [OAuth 2.0 authentication V2](/api-reference/activities/oauth-20-authentication-v2).
+<ParamField body="timestampMs" type="string" required={true}>
 
-See [social logins](/features/authentication/social-logins#authentication-sequence-diagrams) for the complete flow.
+Timestamp (in milliseconds) of the request, used to verify liveness of user requests.
+</ParamField>
+
+<ParamField body="organizationId" type="string" required={true}>
+
+Unique identifier for a given Organization.
+</ParamField>
+
+<ParamField body="parameters" type="object" required={true} path="parameters">
+  <p>The parameters object containing the specific intent data for this activity.</p>
+  <Expandable title="details">
+    <NestedParam parentKey="parameters" childKey="oauth2CredentialId" type="string" required={true} default="">
+    The OAuth 2.0 credential whose authentication inputs will be encrypted to the target.
+    </NestedParam>
+    
+    <NestedParam parentKey="parameters" childKey="encryptionSuite" type="enum<string>" required={true} default="">
+    Enum options: `TRANSPORT_ENCRYPTION_SUITE_ENCLAVE_ENCRYPT_V1`, `TRANSPORT_ENCRYPTION_SUITE_ENCLAVE_ENCRYPT_V2`
+    </NestedParam>
+  </Expandable>
+</ParamField>
+<ParamField body="generateAppProofs" type="boolean" required={false}>
+
+Enable to have your activity generate and return App Proofs, enabling verifiability.
+</ParamField>
+
+
+<H3Bordered text="Response" />
+A successful response returns the following fields:
+
+<ResponseField name="activity" type="object" required={true}>
+  The activity object containing type, intent, and result
+  <Expandable title="activity details">
+    <NestedParam parentKey="activity" childKey="id" type="string" required={true}>
+Unique identifier for a given Activity object.
+</NestedParam>
+<NestedParam parentKey="activity" childKey="organizationId" type="string" required={true}>
+Unique identifier for a given Organization.
+</NestedParam>
+<NestedParam parentKey="activity" childKey="status" type="string" required={true}>
+The activity status
+</NestedParam>
+<NestedParam parentKey="activity" childKey="type" type="string" required={true}>
+The activity type
+</NestedParam>
+<NestedParam parentKey="activity" childKey="intent" type="object" required={true}>
+      The intent of the activity
+      <Expandable title="intent details">
+        <NestedParam parentKey="activity.intent" childKey="initOauth2AuthenticateIntent" type="object" required={true}>
+      The initOauth2AuthenticateIntent object
+      <Expandable title="initOauth2AuthenticateIntent details">
+        <NestedParam parentKey="activity.intent.initOauth2AuthenticateIntent" childKey="oauth2CredentialId" type="string" required={true}>
+The OAuth 2.0 credential whose authentication inputs will be encrypted to the target.
+</NestedParam>
+<NestedParam parentKey="activity.intent.initOauth2AuthenticateIntent" childKey="encryptionSuite" type="enum" required={true}>
+encryptionSuite field
+  
+Enum options: `TRANSPORT_ENCRYPTION_SUITE_ENCLAVE_ENCRYPT_V1`, `TRANSPORT_ENCRYPTION_SUITE_ENCLAVE_ENCRYPT_V2`
+
+</NestedParam>
+
+      </Expandable>
+    </NestedParam>
+
+      </Expandable>
+    </NestedParam>
+<NestedParam parentKey="activity" childKey="result" type="object" required={true}>
+      The result of the activity
+      <Expandable title="result details">
+        <NestedParam parentKey="activity.result" childKey="initOauth2AuthenticateResult" type="object" required={true}>
+      The initOauth2AuthenticateResult object
+      <Expandable title="initOauth2AuthenticateResult details">
+        <NestedParam parentKey="activity.result.initOauth2AuthenticateResult" childKey="enclaveTargetMessage" type="string" required={true}>
+The TLS Fetcher-signed encryption target for OAuth 2.0 authentication inputs.
+</NestedParam>
+
+      </Expandable>
+    </NestedParam>
+
+      </Expandable>
+    </NestedParam>
+<NestedParam parentKey="activity" childKey="votes" type="array" required={true}>
+A list of objects representing a particular User's approval or rejection of a Consensus request, including all relevant metadata.
+</NestedParam>
+<NestedParam parentKey="activity" childKey="fingerprint" type="string" required={true}>
+An artifact verifying a User's action.
+</NestedParam>
+<NestedParam parentKey="activity" childKey="canApprove" type="boolean" required={true}>
+Whether the activity can be approved.
+</NestedParam>
+<NestedParam parentKey="activity" childKey="canReject" type="boolean" required={true}>
+Whether the activity can be rejected.
+</NestedParam>
+<NestedParam parentKey="activity" childKey="createdAt" type="string" required={true}>
+The creation timestamp.
+</NestedParam>
+<NestedParam parentKey="activity" childKey="updatedAt" type="string" required={true}>
+The last update timestamp.
+</NestedParam>
+
+  </Expandable>
+</ResponseField>
+
+<RequestExample>
+
+```bash title="cURL"
+curl --request POST \
+  --url https://api.turnkey.com/public/v1/submit/init_oauth2_authenticate \
+  --header 'Accept: application/json' \
+  --header 'Content-Type: application/json' \
+  --header "X-Stamp: <string> (see Authorizations)" \
+  --data '{
+    "type": "ACTIVITY_TYPE_INIT_OAUTH2_AUTHENTICATE",
+    "timestampMs": "<string> (e.g. 1746736509954)",
+    "organizationId": "<string> (Your Organization ID)",
+    "parameters": {
+        "oauth2CredentialId": "<string>",
+        "encryptionSuite": "<TRANSPORT_ENCRYPTION_SUITE_ENCLAVE_ENCRYPT_V1>"
+    }
+}'
+```
+
+```javascript title="JavaScript"
+import { Turnkey } from "@turnkey/sdk-server";
+
+const turnkeyClient = new Turnkey({
+  apiBaseUrl: "https://api.turnkey.com",
+  apiPublicKey: process.env.API_PUBLIC_KEY!,
+  apiPrivateKey: process.env.API_PRIVATE_KEY!,
+  defaultOrganizationId: process.env.ORGANIZATION_ID!,
+});
+
+const response = await turnkeyClient.apiClient().initOauth2Authenticate({
+  oauth2CredentialId: "<string> (The OAuth 2.0 credential whose authentication inputs will be encrypted to the target.)",
+  encryptionSuite: "<TRANSPORT_ENCRYPTION_SUITE_ENCLAVE_ENCRYPT_V1>" // encryptionSuite field
+});
+```
+
+</RequestExample>
+
+<ResponseExample>
+
+```json 200
+{
+  "activity": {
+    "id": "<activity-id>",
+    "status": "ACTIVITY_STATUS_COMPLETED",
+    "type": "ACTIVITY_TYPE_INIT_OAUTH2_AUTHENTICATE",
+    "organizationId": "<organization-id>",
+    "timestampMs": "<timestamp> (e.g. 1746736509954)",
+    "result": {
+      "activity": {
+        "id": "<string>",
+        "organizationId": "<string>",
+        "status": "<string>",
+        "type": "<string>",
+        "intent": {
+          "initOauth2AuthenticateIntent": {
+            "oauth2CredentialId": "<string>",
+            "encryptionSuite": "<TRANSPORT_ENCRYPTION_SUITE_ENCLAVE_ENCRYPT_V1>"
+          }
+        },
+        "result": {
+          "initOauth2AuthenticateResult": {
+            "enclaveTargetMessage": "<string>"
+          }
+        },
+        "votes": "<array>",
+        "fingerprint": "<string>",
+        "canApprove": "<boolean>",
+        "canReject": "<boolean>",
+        "createdAt": "<string>",
+        "updatedAt": "<string>"
+      }
+    }
+  }
+}
+```
+
+</ResponseExample>
