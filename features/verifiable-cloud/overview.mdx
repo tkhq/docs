@@ -196,6 +196,67 @@ which shows **Instance Size** in the deployments table and on each deployment's 
 `instanceSizeCpus` and `instanceSizeRam`. The dashboard's deployment form does not offer a size
 choice, so deployments created there are `small`. Use the CLI or API to pick another size.
 
+## Limits
+
+{/* TVC-708: these are the defaults as of December 2026. Update this section when limits change with the self-service launch and the Self-Service tier. */}
+
+Turnkey limits how many TVC apps and deployments an organization can have. The values below are
+the defaults. Your organization's limits can differ, for example during a trial or under a
+negotiated plan.
+
+| Limit                                | Default | What counts                                                                                      | Freed by deleting?        |
+| :----------------------------------- | :------ | :----------------------------------------------------------------------------------------------- | :------------------------ |
+| Total apps per organization          | 1,000   | Every app ever created, including deleted apps                                                   | No                        |
+| Live apps per organization           | 20      | Apps that have a live deployment                                                                 | Yes, by deleting the app  |
+| Deployments per app                  | 50      | Deployments that are not deleted                                                                 | Yes                       |
+| Deployments per organization         | 1,000   | Deployments that are not deleted, across all apps                                                | Yes                       |
+| Running deployments per app          | 3       | Deployments that are not deleted and are fully approved, whether or not they are live            | Yes                       |
+| Running deployments per organization | 50      | The same, across all apps                                                                        | Yes                       |
+
+A deployment is fully approved once its manifest has approvals from enough
+[operators](#operators) to meet the manifest set's threshold. The first deployment on an app to
+become fully approved is made the app's live deployment automatically, so an app with a running
+deployment always has a live one.
+
+**Sub-organizations.** Every limit is counted against the parent organization. Apps and
+deployments created in a sub-organization count toward the parent's totals, together with the
+parent's own and those of every other sub-organization. A sub-organization does not get a
+separate allowance.
+
+**Deleted apps.** A deleted app still counts toward the total apps limit, permanently. Deleting
+an app deletes its deployments and clears its live deployment, so it does free a live app slot
+and all of the app's deployment slots.
+
+**Deleted deployments.** A deleted deployment stops counting toward every deployment limit as
+soon as it is deleted. [Restoring a deployment](/features/verifiable-cloud/managing-apps-and-deployments#restore-a-deployment)
+takes the slot back, so a restore fails if the limit is already full.
+
+**Replicas.** Limits count deployments, not replicas. A deployment with 3 replicas uses one
+deployment slot and one running deployment slot.
+
+### When a limit is reached
+
+The request that would exceed a limit fails and nothing is created or changed. The error names
+the limit:
+
+| Limit reached                        | Error contains                                                                           |
+| :----------------------------------- | :--------------------------------------------------------------------------------------- |
+| Total apps or live apps              | `too many TVC apps within billing organization "<ORG_ID>" limit of <N> reached`          |
+| Deployments per app                  | `too many configured TVC deployments for app <APP_ID>: limit of <N> reached`             |
+| Deployments per organization         | `too many configured TVC deployments for billing organization <ORG_ID>: limit of <N> reached` |
+| Running deployments per app          | `too many deployable TVC deployments for app <APP_ID>: limit of <N> reached`             |
+| Running deployments per organization | `too many deployable TVC deployments for billing organization <ORG_ID>: limit of <N> reached` |
+
+The deployment limits are checked when you create or restore a deployment. The running
+deployment limits are checked when a deployment would start counting as running: on the manifest
+approval that meets the threshold, and on restoring a fully approved deployment. Creating a
+deployment still succeeds when only the running deployment limit is full. The live apps limit is
+checked on the approval that gives an app its first live deployment.
+
+To free a running deployment slot, [delete a deployment](/features/verifiable-cloud/managing-apps-and-deployments#delete-a-deployment)
+you no longer need. To raise a limit for your organization, contact Turnkey through
+[support](/support/overview).
+
 ## Manifests
 
 Each TVC deployment is ultimately specified with a QOS manifest. The information you provide to TVC APIs (expected digest, executable arguments, and so on) is used to create a new QOS Manifest document. See [`Manifest`](https://github.com/tkhq/qos/blob/d69bcd348073ed7322c0d0423a35b7ab56831de8/src/qos_core/src/protocol/services/boot.rs#L414) for a full definition of the fields within it.
