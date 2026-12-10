@@ -679,15 +679,42 @@ If a policy's `condition` causes an evaluation error, the policy is skipped:
 - A `DENY` policy with an error does not deny the activity, so another `ALLOW` policy can still
   allow it.
 
-### Short-circuiting
+### Errors inside `&&` and `||`
 
-Note that our policy engine does not short-circuit during evaluation. Specifically, the policy engine evaluates every clause of a condition, because `&&` and `||` **do not**
-short-circuit. If *any* clause causes an error, the entire policy will error, even if *another* passes.
+The policy engine evaluates both sides of `&&` and `||`. If one side causes an evaluation error
+because the activity does not have that data, the other side can still decide the result:
 
-For example, suppose you have a policy with the `condition` as `wallet.id == '<WALLET_ID>' || private_key.id == '<PRIVATE_KEY_ID>'`. This will, by construction,
-always cause an error, because a signing activity can use a wallet or a private key, but not both: when you sign with a
-private key, the `wallet.id` clause causes an error. When you sign with a wallet, the
-`private_key.id` clause causes an error. Short-circuiting in this scenario means that if the first clause passes, the second clause would not be evaluated, thereby preventing such an error -- our policy engine does not behave in this way.
+| One side | Operator | Other side | Result |
+| --- | --- | --- | --- |
+| `true` | `\|\|` | missing data | `true` |
+| `false` | `&&` | missing data | `false` |
+| `false` | `\|\|` | missing data | evaluation error |
+| `true` | `&&` | missing data | evaluation error |
+
+The order of the two sides does not matter.
+
+A side is missing data when it uses:
+
+- A keyword that the activity does not populate, such as `eth.tx` on a raw payload, or
+  `private_key` when you sign with a wallet.
+- A field that the transaction does not use (`FieldNotUsed`).
+- A list index past the end of the list, or a map key that is not present.
+
+Any other error fails the whole condition, whatever the other side is. For example, a side that
+uses an [activity parameter](#activity-parameters) the activity does not expose, or that causes a
+type error.
+
+For example, the condition `wallet.id == '<WALLET_ID>' || private_key.id == '<PRIVATE_KEY_ID>'`
+is `true` when you sign with `<WALLET_ID>`: the activity does not populate `private_key`, but the
+`wallet.id` side decides the result. When you sign with another wallet, the `wallet.id` side is
+`false`, so the condition causes an evaluation error and the policy is skipped.
+
+These rules apply to policy conditions. [Session profile](/features/authentication/sessions/session-profiles)
+scopes do not use them: an evaluation error on either side of `&&` or `||` in a scope denies the
+request, so a scope that uses keywords from two chains, such as
+`eth.tx.value > 0 || solana.tx.transfers.count() > 0`, denies requests on both chains.
+[MFA policy](/features/authentication/mfa/overview#evaluation-order) conditions handle some errors
+differently too.
 
 ### Example: one policy for two activities
 
@@ -702,14 +729,15 @@ authorizations for one trusted delegate contract:
 }
 ```
 
-This policy never allows either activity:
+This policy allows the EIP-7702 authorization, but it never allows the Type 2 transaction:
 
-- For `ACTIVITY_TYPE_SIGN_TRANSACTION_V2`, the policy engine also evaluates
-  `eth.eip_7702_authorization.address`, which this activity does not populate.
-- For `ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2`, the policy engine also evaluates `eth.tx.type`, which
-  this activity does not populate.
+- For `ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2`, the activity does not populate `eth.tx`, but the first
+  group is `false` because of its `activity.type` check. The second group decides the result.
+- For `ACTIVITY_TYPE_SIGN_TRANSACTION_V2`, the first group is `true`, but this activity does not
+  expose `activity.params.encoding`. A field that does not exist always causes an evaluation
+  error, so the policy is skipped.
 
-In both cases, the condition causes an evaluation error and the policy is skipped. We recommend writing one policy for each activity instead:
+We recommend writing one policy for each activity instead:
 
 ```json
 {
@@ -733,9 +761,11 @@ In both cases, the condition causes an evaluation error and the policy is skippe
   allowlist, in one policy joined with `&&`.
 - Do not join clauses for different activities with `||`. Write a separate policy for each activity.
 - A `DENY` policy that uses a keyword that only some activities populate has no effect on the other
-  activities. For example, a `DENY` policy with the condition
-  `eth.eip_7702_authorization.chain_id == 0` does not deny anything that
-  `ACTIVITY_TYPE_SIGN_RAW_PAYLOADS` signs.
+  activities, unless the other side of `||` is `true` for them. For example, a `DENY` policy with
+  the condition `eth.eip_7702_authorization.chain_id == 0` does not deny anything that
+  `ACTIVITY_TYPE_SIGN_RAW_PAYLOADS` signs, but one with the condition
+  `wallet.id == '<WALLET_ID>' || eth.eip_7702_authorization.chain_id == 0` denies every
+  `ACTIVITY_TYPE_SIGN_RAW_PAYLOADS` request that signs with that wallet.
 
 ## Limits
 
@@ -1237,13 +1267,14 @@ An explicit zero remains zero in the policy value.
 An absent resource limit is unavailable, rather than zero or a runtime default.
 For legacy/V0 transactions, access to any of these four fields produces a `FieldNotUsed` evaluation error.
 
-<Warning>
-  The policy engine does not short-circuit `&&` or `||`.
-  A condition such as `solana.tx.version == 'V1' && solana.tx.priority_fee_lamports <= 1000`
-  still evaluates the fee field for legacy/V0 and produces an error.
+<Note>
+  A version check decides the result for legacy/V0.
+  The condition `solana.tx.version == 'V1' && solana.tx.priority_fee_lamports <= 1000` is `false`
+  for legacy/V0, because `false && <FieldNotUsed error>` is `false`.
+  Without the version check, the same fee field produces an evaluation error for legacy/V0.
   Use separate, fully scoped allow policies for the transaction versions you accept.
   See [Evaluation errors and short-circuiting](#evaluation-errors-and-short-circuiting) for more details.
-</Warning>
+</Note>
 
 #### Account address lookups
 
