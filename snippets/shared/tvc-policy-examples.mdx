@@ -1,0 +1,149 @@
+Replace the placeholders with your own user, user tag, app, and key values.
+
+#### Allow a user to create operators and Quorum Keys
+
+```json
+{
+  "policyName": "Allow user <USER_ID> to create TVC operators and Quorum Keys",
+  "notes": "",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.any(user, user.id == '<USER_ID>')",
+  "condition": "activity.kind in ['CREATE_TVC_OPERATOR', 'CREATE_TVC_QUORUM_KEY']"
+}
+```
+
+#### Allow a user to create deployments for a specific app
+
+```json
+{
+  "policyName": "Allow user <USER_ID> to create deployments for app <APP_UUID>",
+  "notes": "",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.any(user, user.id == '<USER_ID>')",
+  "condition": "activity.kind == 'CREATE_TVC_DEPLOYMENT' && activity.params.tvc_app_id == '<APP_UUID>'"
+}
+```
+
+#### Require two approvers to create a deployment for a specific app
+
+This policy allows a new deployment for the app only after two users with the given tag approve it.
+
+```json
+{
+  "policyName": "Require two approvers with user_tag <USER_TAG_ID> to create deployments for app <APP_UUID>",
+  "notes": "",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.filter(user, user.tags.contains('<USER_TAG_ID>')).count() >= 2",
+  "condition": "activity.kind == 'CREATE_TVC_DEPLOYMENT' && activity.params.tvc_app_id == '<APP_UUID>'"
+}
+```
+
+#### Allow creating deployments for a specific app during business hours
+
+The `time` field limits when this policy is active. `CronSpan` opens the window at 9:00 AM Eastern on weekdays and holds it open for 8 hours. Outside the window the policy is skipped.
+
+```json
+{
+  "policyName": "Allow user_tag <USER_TAG_ID> to create deployments for app <APP_UUID> during business hours",
+  "notes": "",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.any(user, user.tags.contains('<USER_TAG_ID>'))",
+  "condition": "activity.kind == 'CREATE_TVC_DEPLOYMENT' && activity.params.tvc_app_id == '<APP_UUID>'",
+  "time": "CronSpan('0 9 * * 1-5', '8h', 'America/New_York')"
+}
+```
+
+#### Deny creating deployments for a specific app during a freeze window
+
+This policy stops non-root users from creating deployments for the app between the two timestamps (UTC), even if another policy allows it. The window is start-inclusive and end-exclusive.
+
+```json
+{
+  "policyName": "Deny creating deployments for app <APP_UUID> during the freeze window",
+  "notes": "",
+  "effect": "EFFECT_DENY",
+  "condition": "activity.kind == 'CREATE_TVC_DEPLOYMENT' && activity.params.tvc_app_id == '<APP_UUID>'",
+  "time": "time.now >= Timestamp('2026-12-24T00:00:00Z') && time.now < Timestamp('2027-01-02T00:00:00Z')"
+}
+```
+
+#### Allow operators to approve deployment manifests
+
+Manifest approvals do not expose the app ID, so this policy applies to every app in the organization.
+
+```json
+{
+  "policyName": "Allow user_tag <USER_TAG_ID> to approve deployment manifests",
+  "notes": "",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.any(user, user.tags.contains('<USER_TAG_ID>'))",
+  "condition": "activity.kind == 'CREATE_TVC_MANIFEST_APPROVALS'"
+}
+```
+
+#### Allow share re-encryption for one Quorum Key
+
+Re-encrypting a Turnkey-hosted operator's Quorum Key share releases it to a deployment's enclave. This policy limits a user to one Quorum Key. Several apps can share a Quorum Key, so the policy covers every app that uses it. `app_quorum_key` is the Quorum Key's public key.
+
+```json
+{
+  "policyName": "Allow user <USER_ID> to re-encrypt shares of one Quorum Key",
+  "notes": "",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.any(user, user.id == '<USER_ID>')",
+  "condition": "activity.kind == 'RE_ENCRYPT_TVC_QUORUM_KEY_SHARE' && activity.params.app_quorum_key == '<QUORUM_PUBLIC_KEY>'"
+}
+```
+
+#### Allow share re-encryption for one hosted operator
+
+This policy limits a user to re-encrypting the share held by one Turnkey-hosted operator, identified by the operator's encryption public key.
+
+```json
+{
+  "policyName": "Allow user <USER_ID> to re-encrypt shares for one hosted operator",
+  "notes": "",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.any(user, user.id == '<USER_ID>')",
+  "condition": "activity.kind == 'RE_ENCRYPT_TVC_QUORUM_KEY_SHARE' && activity.params.operator_encrypt_key == '<OPERATOR_ENCRYPT_PUBLIC_KEY>'"
+}
+```
+
+#### Require two approvers to direct traffic to a deployment
+
+Directing traffic does not expose the app ID, so this policy applies to every app in the organization.
+
+```json
+{
+  "policyName": "Require two approvers with user_tag <USER_TAG_ID> to direct traffic",
+  "notes": "",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.filter(user, user.tags.contains('<USER_TAG_ID>')).count() >= 2",
+  "condition": "activity.kind == 'UPDATE_TVC_APP_LIVE_DEPLOYMENT'"
+}
+```
+
+#### Deny deleting apps and deployments for users with a specific tag
+
+```json
+{
+  "policyName": "Deny user_tag <USER_TAG_ID> from deleting TVC apps and deployments",
+  "notes": "",
+  "effect": "EFFECT_DENY",
+  "consensus": "approvers.any(user, user.tags.contains('<USER_TAG_ID>'))",
+  "condition": "activity.resource in ['TVC_APP', 'TVC_DEPLOYMENT'] && activity.action == 'DELETE'"
+}
+```
+
+#### Deny deleting a specific app
+
+This policy stops non-root users from deleting the app and its deployments, even if another policy allows it.
+
+```json
+{
+  "policyName": "Deny deleting app <APP_UUID>",
+  "notes": "",
+  "effect": "EFFECT_DENY",
+  "condition": "activity.kind == 'DELETE_TVC_APP_AND_DEPLOYMENTS' && activity.params.tvc_app_id == '<APP_UUID>'"
+}
+```

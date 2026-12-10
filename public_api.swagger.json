@@ -1640,7 +1640,7 @@
     "/public/v1/query/list_secrets": {
       "post": {
         "summary": "List secrets",
-        "description": "List secret metadata for an organization.",
+        "description": "List secret metadata for an organization. The returned metadata, including static properties, is for display only. For efficiency, the enclave does not authenticate it in this view, so do not use it for security-sensitive decisions.",
         "operationId": "ListSecrets",
         "responses": {
           "200": {
@@ -2364,6 +2364,32 @@
           }
         ],
         "tags": ["Invitations"]
+      }
+    },
+    "/public/v1/submit/create_ip_allowlists": {
+      "post": {
+        "summary": "Create IP Allowlists",
+        "description": "Create IP allowlist policies. An API key policy replaces the organization policy for that key.",
+        "operationId": "CreateIpAllowlists",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/ActivityResponse"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/CreateIpAllowlistsRequest"
+            }
+          }
+        ],
+        "tags": ["IP Allowlist"]
       }
     },
     "/public/v1/submit/create_mfa_policy": {
@@ -4109,6 +4135,32 @@
         "tags": ["Wallets"]
       }
     },
+    "/public/v1/submit/init_oauth2_authenticate": {
+      "post": {
+        "summary": "Initialize OAuth 2.0 authentication",
+        "description": "Create an encryption target for confidential OAuth 2.0 authentication inputs.",
+        "operationId": "InitOauth2Authenticate",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/ActivityResponse"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/InitOauth2AuthenticateRequest"
+            }
+          }
+        ],
+        "tags": ["User Auth"]
+      }
+    },
     "/public/v1/submit/init_otp": {
       "post": {
         "summary": "Init generic OTP",
@@ -4551,6 +4603,32 @@
         "tags": ["IP Allowlist"]
       }
     },
+    "/public/v1/submit/set_ip_allowlist_enforcement": {
+      "post": {
+        "summary": "Set IP Allowlist Enforcement",
+        "description": "Set whether an IP allowlist policy is enforced.",
+        "operationId": "SetIpAllowlistEnforcement",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/ActivityResponse"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/SetIpAllowlistEnforcementRequest"
+            }
+          }
+        ],
+        "tags": ["IP Allowlist"]
+      }
+    },
     "/public/v1/submit/set_organization_feature": {
       "post": {
         "summary": "Set organization feature",
@@ -4888,6 +4966,32 @@
           }
         ],
         "tags": ["On Ramp"]
+      }
+    },
+    "/public/v1/submit/update_ip_allowlist_rules": {
+      "post": {
+        "summary": "Update IP Allowlist Rules",
+        "description": "Add and remove CIDRs on an IP allowlist policy.",
+        "operationId": "UpdateIpAllowlistRules",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/ActivityResponse"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/UpdateIpAllowlistRulesRequest"
+            }
+          }
+        ],
+        "tags": ["IP Allowlist"]
       }
     },
     "/public/v1/submit/update_mfa_policy": {
@@ -5771,8 +5875,31 @@
         "ACTIVITY_TYPE_UPDATE_FIAT_RAMP_CREDENTIAL",
         "ACTIVITY_TYPE_CREATE_EXTERNAL_SIGNER_V1",
         "ACTIVITY_TYPE_DELETE_EXTERNAL_SIGNER_V1",
-        "ACTIVITY_TYPE_MINT_JWT"
+        "ACTIVITY_TYPE_MINT_JWT",
+        "ACTIVITY_TYPE_ADD_NOTIFICATION_DOMAINS",
+        "ACTIVITY_TYPE_DELETE_NOTIFICATION_DOMAINS",
+        "ACTIVITY_TYPE_INIT_OAUTH2_AUTHENTICATE",
+        "ACTIVITY_TYPE_OAUTH2_AUTHENTICATE_V2",
+        "ACTIVITY_TYPE_CREATE_IP_ALLOWLISTS",
+        "ACTIVITY_TYPE_UPDATE_IP_ALLOWLIST_RULES",
+        "ACTIVITY_TYPE_SET_IP_ALLOWLIST_ENFORCEMENT"
       ]
+    },
+    "AddNotificationDomainsIntent": {
+      "type": "object",
+      "properties": {
+        "domains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Bare domains to allow in notification links, such as example.com. Between 1 and 50."
+        }
+      },
+      "required": ["domains"]
+    },
+    "AddNotificationDomainsResult": {
+      "type": "object"
     },
     "AddressFormat": {
       "type": "string",
@@ -6345,6 +6472,11 @@
           "type": "string",
           "x-nullable": true,
           "description": "QOS manifest schema version."
+        },
+        "quorumKeyAttestationSignatureHex": {
+          "type": "string",
+          "x-nullable": true,
+          "description": "Hex-encoded Signer quorum-key signature over the domain-separated AWS attestation document."
         }
       },
       "required": [
@@ -7001,6 +7133,58 @@
         }
       },
       "required": ["invitationIds"]
+    },
+    "CreateIpAllowlistsIntent": {
+      "type": "object",
+      "properties": {
+        "allowlists": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/IpAllowlistParams"
+          },
+          "description": "Policies to create."
+        }
+      },
+      "required": ["allowlists"]
+    },
+    "CreateIpAllowlistsRequest": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["ACTIVITY_TYPE_CREATE_IP_ALLOWLISTS"]
+        },
+        "timestampMs": {
+          "type": "string",
+          "description": "Timestamp (in milliseconds) of the request, used to verify liveness of user requests."
+        },
+        "organizationId": {
+          "type": "string",
+          "description": "Unique identifier for a given Organization."
+        },
+        "parameters": {
+          "$ref": "#/definitions/CreateIpAllowlistsIntent"
+        },
+        "generateAppProofs": {
+          "type": "boolean",
+          "x-nullable": true
+        }
+      },
+      "required": ["type", "timestampMs", "organizationId", "parameters"]
+    },
+    "CreateIpAllowlistsResult": {
+      "type": "object",
+      "properties": {
+        "allowlistIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Identifiers of the created policies."
+        }
+      },
+      "required": ["allowlistIds"]
     },
     "CreateMfaPolicyIntent": {
       "type": "object",
@@ -8666,6 +8850,11 @@
           "type": "string",
           "x-nullable": true,
           "description": "AWS region in which to place this TVC application. Allowed values: us-east-1, ap-southeast-1. Default if not provided: us-east-1."
+        },
+        "enableStaticEgressIps": {
+          "type": "boolean",
+          "x-nullable": true,
+          "description": "Enables static egress IPs for this TVC app. Requires enableEgress to be true. Set at app creation. Default if not provided: false."
         }
       },
       "required": ["name", "quorumPublicKey"]
@@ -9076,16 +9265,21 @@
           "$ref": "#/definitions/UsageControlDataSource",
           "description": "Data source for the Usage Control."
         },
-        "aggregation": {
-          "$ref": "#/definitions/UsageControlAggregation",
+        "budget": {
+          "$ref": "#/definitions/UsageControlBudget",
           "description": "Aggregation expression that the Usage Control evaluates."
         },
         "identifier": {
           "type": "string",
           "description": "Identifier for the Usage Control. Policies reference it as `controls.\u003cidentifier\u003e`. It must be unique within the Organization."
+        },
+        "appliesTo": {
+          "$ref": "#/definitions/UsageControlScope",
+          "x-nullable": true,
+          "description": "Scope of the Usage Control. Defines the boundaries within which the Usage Control operates."
         }
       },
-      "required": ["name", "dataSource", "aggregation", "identifier"]
+      "required": ["name", "dataSource", "budget", "identifier"]
     },
     "CreateUsageControlResult": {
       "type": "object",
@@ -9652,6 +9846,11 @@
         "publicKey": {
           "type": "string",
           "description": "Hex-encoded public key of the external signer to delete. The external signer must belong to the organization."
+        },
+        "deleteWithoutExport": {
+          "type": "boolean",
+          "x-nullable": true,
+          "description": "Optional parameter for deleting the external signer along with the wrapped keys it generated, including keys owned by other organizations in its family. Turnkey stores a copy of these wrapped keys; the operator must keep its own backup, or the keys are permanently lost."
         }
       },
       "required": ["publicKey"]
@@ -9821,6 +10020,22 @@
         }
       },
       "required": ["mfaPolicyId"]
+    },
+    "DeleteNotificationDomainsIntent": {
+      "type": "object",
+      "properties": {
+        "domains": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Bare domains to remove from notification links, such as example.com. Between 1 and 50."
+        }
+      },
+      "required": ["domains"]
+    },
+    "DeleteNotificationDomainsResult": {
+      "type": "object"
     },
     "DeleteOauth2CredentialIntent": {
       "type": "object",
@@ -12147,6 +12362,11 @@
             "$ref": "#/definitions/EthCallParams"
           },
           "description": "Ordered list of calls to execute. Must contain between 1 and 50 entries. A single entry with sponsor=false uses EIP-1559; multiple entries use EIP-7702 batch execution via Gas Station."
+        },
+        "externalSignerPubkey": {
+          "type": "string",
+          "x-nullable": true,
+          "description": "The public key of the external signer to use for signing this transaction. Only needed for external signer requests."
         }
       },
       "required": ["from", "caip2", "calls"]
@@ -12781,7 +13001,7 @@
         },
         "targetPublicKey": {
           "type": "string",
-          "description": "Client-side public key generated by the user, to which the exported secret will be encrypted."
+          "description": "Client-side public key generated by the user, to which the exported secret will be encrypted. This must be a fresh ephemeral key used for exactly one exported secret: do not reuse it across secrets in the same batch or across requests. Turnkey does not enforce this, so clients are responsible for generating a unique target key per secret."
         },
         "encryptionSuite": {
           "$ref": "#/definitions/TransportEncryptionSuite",
@@ -15900,6 +16120,55 @@
       },
       "required": ["importBundle"]
     },
+    "InitOauth2AuthenticateIntent": {
+      "type": "object",
+      "properties": {
+        "oauth2CredentialId": {
+          "type": "string",
+          "description": "The OAuth 2.0 credential whose authentication inputs will be encrypted to the target."
+        },
+        "encryptionSuite": {
+          "$ref": "#/definitions/TransportEncryptionSuite",
+          "description": "The transport encryption suite for the OAuth 2.0 authentication target."
+        }
+      },
+      "required": ["oauth2CredentialId", "encryptionSuite"]
+    },
+    "InitOauth2AuthenticateRequest": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["ACTIVITY_TYPE_INIT_OAUTH2_AUTHENTICATE"]
+        },
+        "timestampMs": {
+          "type": "string",
+          "description": "Timestamp (in milliseconds) of the request, used to verify liveness of user requests."
+        },
+        "organizationId": {
+          "type": "string",
+          "description": "Unique identifier for a given Organization."
+        },
+        "parameters": {
+          "$ref": "#/definitions/InitOauth2AuthenticateIntent"
+        },
+        "generateAppProofs": {
+          "type": "boolean",
+          "x-nullable": true
+        }
+      },
+      "required": ["type", "timestampMs", "organizationId", "parameters"]
+    },
+    "InitOauth2AuthenticateResult": {
+      "type": "object",
+      "properties": {
+        "enclaveTargetMessage": {
+          "type": "string",
+          "description": "The TLS Fetcher-signed encryption target for OAuth 2.0 authentication inputs."
+        }
+      },
+      "required": ["enclaveTargetMessage"]
+    },
     "InitOtpAuthIntent": {
       "type": "object",
       "properties": {
@@ -17017,6 +17286,27 @@
         },
         "mintJwtIntent": {
           "$ref": "#/definitions/MintJwtIntent"
+        },
+        "addNotificationDomainsIntent": {
+          "$ref": "#/definitions/AddNotificationDomainsIntent"
+        },
+        "deleteNotificationDomainsIntent": {
+          "$ref": "#/definitions/DeleteNotificationDomainsIntent"
+        },
+        "initOauth2AuthenticateIntent": {
+          "$ref": "#/definitions/InitOauth2AuthenticateIntent"
+        },
+        "oauth2AuthenticateIntentV2": {
+          "$ref": "#/definitions/Oauth2AuthenticateIntentV2"
+        },
+        "createIpAllowlistsIntent": {
+          "$ref": "#/definitions/CreateIpAllowlistsIntent"
+        },
+        "updateIpAllowlistRulesIntent": {
+          "$ref": "#/definitions/UpdateIpAllowlistRulesIntent"
+        },
+        "setIpAllowlistEnforcementIntent": {
+          "$ref": "#/definitions/SetIpAllowlistEnforcementIntent"
         }
       }
     },
@@ -17102,6 +17392,33 @@
         }
       },
       "required": ["cidr"]
+    },
+    "IpAllowlistParams": {
+      "type": "object",
+      "properties": {
+        "allowlistType": {
+          "type": "string",
+          "description": "An organization policy applies to that organization only. An API key policy applies to the organization family."
+        },
+        "publicKey": {
+          "type": "string",
+          "x-nullable": true,
+          "description": "Set for an API key policy. Absent for an organization policy."
+        },
+        "enforced": {
+          "type": "boolean",
+          "description": "Whether the policy is enforced."
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/IpAllowlistIntentRule"
+          },
+          "description": "CIDRs for this policy."
+        }
+      },
+      "required": ["allowlistType", "enforced", "rules"]
     },
     "IpAllowlistRule": {
       "type": "object",
@@ -17856,12 +18173,30 @@
         "nonce"
       ]
     },
+    "Oauth2AuthenticateIntentV2": {
+      "type": "object",
+      "properties": {
+        "oauth2CredentialId": {
+          "type": "string",
+          "description": "The OAuth 2.0 credential selected by the client and repeated inside the encrypted payload."
+        },
+        "encryptedMessage": {
+          "type": "string",
+          "description": "Encryption suite specific ciphertext of a JSON object containing organization_id, oauth2_credential_id, client_id, provider, auth_code, code_verifier, redirect_uri, nonce, and optional bearer_token_target_public_key. For enclave encrypt v1 this is a JSON-encoded ClientSendMsg encrypted to target_public_key."
+        },
+        "targetPublicKey": {
+          "type": "string",
+          "description": "Targeted transport encryption public key, from the enclave target message returned by InitOauth2Authenticate."
+        }
+      },
+      "required": ["oauth2CredentialId", "encryptedMessage", "targetPublicKey"]
+    },
     "Oauth2AuthenticateRequest": {
       "type": "object",
       "properties": {
         "type": {
           "type": "string",
-          "enum": ["ACTIVITY_TYPE_OAUTH2_AUTHENTICATE"]
+          "enum": ["ACTIVITY_TYPE_OAUTH2_AUTHENTICATE_V2"]
         },
         "timestampMs": {
           "type": "string",
@@ -17872,7 +18207,7 @@
           "description": "Unique identifier for a given Organization."
         },
         "parameters": {
-          "$ref": "#/definitions/Oauth2AuthenticateIntent"
+          "$ref": "#/definitions/Oauth2AuthenticateIntentV2"
         },
         "generateAppProofs": {
           "type": "boolean",
@@ -19486,6 +19821,24 @@
         },
         "mintJwtResult": {
           "$ref": "#/definitions/MintJwtResult"
+        },
+        "addNotificationDomainsResult": {
+          "$ref": "#/definitions/AddNotificationDomainsResult"
+        },
+        "deleteNotificationDomainsResult": {
+          "$ref": "#/definitions/DeleteNotificationDomainsResult"
+        },
+        "initOauth2AuthenticateResult": {
+          "$ref": "#/definitions/InitOauth2AuthenticateResult"
+        },
+        "createIpAllowlistsResult": {
+          "$ref": "#/definitions/CreateIpAllowlistsResult"
+        },
+        "updateIpAllowlistRulesResult": {
+          "$ref": "#/definitions/UpdateIpAllowlistRulesResult"
+        },
+        "setIpAllowlistEnforcementResult": {
+          "$ref": "#/definitions/SetIpAllowlistEnforcementResult"
         }
       }
     },
@@ -19791,7 +20144,7 @@
             "type": "object",
             "$ref": "#/definitions/KeyValue"
           },
-          "description": "Policy visible static properties bound to the secret at creation time."
+          "description": "Policy visible static properties bound to the secret at creation time. For display only: the enclave does not authenticate them in this view."
         },
         "createdAtUnixMs": {
           "type": "string",
@@ -19871,6 +20224,48 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SetIpAllowlistEnforcementIntent": {
+      "type": "object",
+      "properties": {
+        "allowlistId": {
+          "type": "string",
+          "description": "Policy to update."
+        },
+        "enforced": {
+          "type": "boolean",
+          "description": "Whether the policy is enforced."
+        }
+      },
+      "required": ["allowlistId", "enforced"]
+    },
+    "SetIpAllowlistEnforcementRequest": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["ACTIVITY_TYPE_SET_IP_ALLOWLIST_ENFORCEMENT"]
+        },
+        "timestampMs": {
+          "type": "string",
+          "description": "Timestamp (in milliseconds) of the request, used to verify liveness of user requests."
+        },
+        "organizationId": {
+          "type": "string",
+          "description": "Unique identifier for a given Organization."
+        },
+        "parameters": {
+          "$ref": "#/definitions/SetIpAllowlistEnforcementIntent"
+        },
+        "generateAppProofs": {
+          "type": "boolean",
+          "x-nullable": true
+        }
+      },
+      "required": ["type", "timestampMs", "organizationId", "parameters"]
+    },
+    "SetIpAllowlistEnforcementResult": {
+      "type": "object"
     },
     "SetIpAllowlistIntent": {
       "type": "object",
@@ -20501,6 +20896,11 @@
           "type": "string",
           "x-nullable": true,
           "description": "User-provided blockhash for replay protection / deadline control. If provided, it is used as-is, including for sponsored transactions (the transaction is only broadcastable while the blockhash is current). If omitted and sponsor=true, a fresh blockhash is fetched during execution."
+        },
+        "externalSignerPubkey": {
+          "type": "string",
+          "x-nullable": true,
+          "description": "The public key of the external signer to use for signing this transaction. Only needed for external signer requests."
         }
       },
       "required": ["unsignedTransaction", "signWiths", "caip2"]
@@ -21401,6 +21801,24 @@
       },
       "required": ["reason", "message"]
     },
+    "SwapExecutionCall": {
+      "type": "object",
+      "properties": {
+        "to": {
+          "type": "string",
+          "description": "Call target. Empty for a Solana transaction, whose instructions are in data."
+        },
+        "value": {
+          "type": "string",
+          "description": "Native value in atomic units. Zero when the call sends none."
+        },
+        "data": {
+          "type": "string",
+          "description": "EVM calldata, or Solana instruction JSON. Solana execution adds the blockhash, lookup tables, and, when sponsored, the fee payer and rent instructions around this payload."
+        }
+      },
+      "required": ["to", "value", "data"]
+    },
     "SwapQuote": {
       "type": "object",
       "properties": {
@@ -21502,6 +21920,14 @@
           "$ref": "#/definitions/SwapCharges",
           "x-nullable": true,
           "description": "Estimated charges this swap adds to your invoice, one field per swap line item. Present when fee_sponsorship or fixed_rate is true. Informational; the final amounts are settled after execution and reported by get_swap_status."
+        },
+        "transactions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/SwapExecutionCall"
+          },
+          "description": "Calls executed, in order, including approvals. On EVM, execution signs a batch or an EIP-7702 wrapper around these calls. On Solana, data is the instruction payload; execution adds the blockhash and address lookup tables, and when the swap is sponsored it also adds the fee payer and rent instructions."
         }
       },
       "required": [
@@ -21512,7 +21938,8 @@
         "expiresAt",
         "clientFeeBps",
         "feeSponsorship",
-        "fixedRate"
+        "fixedRate",
+        "transactions"
       ]
     },
     "SwapRefund": {
@@ -21742,7 +22169,10 @@
     },
     "TransportEncryptionSuite": {
       "type": "string",
-      "enum": ["TRANSPORT_ENCRYPTION_SUITE_ENCLAVE_ENCRYPT_V1"]
+      "enum": [
+        "TRANSPORT_ENCRYPTION_SUITE_ENCLAVE_ENCRYPT_V1",
+        "TRANSPORT_ENCRYPTION_SUITE_ENCLAVE_ENCRYPT_V2"
+      ]
     },
     "TvcApp": {
       "type": "object",
@@ -21797,6 +22227,17 @@
         "region": {
           "type": "string",
           "description": "region this TVC App is deployed in, e.g. us-east-1 or ap-southeast-1. Set at app creation."
+        },
+        "enableStaticEgressIps": {
+          "type": "boolean",
+          "description": "Whether this TVC app has static egress IPs enabled. Set at app creation."
+        },
+        "staticEgressIps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "All possible shared static egress addresses for this TVC app's environment and region, if app has static IP enabled."
         }
       },
       "required": [
@@ -21811,7 +22252,9 @@
         "updatedAt",
         "publicDomain",
         "enableDebugModeDeployments",
-        "region"
+        "region",
+        "enableStaticEgressIps",
+        "staticEgressIps"
       ]
     },
     "TvcContainerSpec": {
@@ -22503,6 +22946,59 @@
         }
       },
       "required": ["credentialId"]
+    },
+    "UpdateIpAllowlistRulesIntent": {
+      "type": "object",
+      "properties": {
+        "allowlistId": {
+          "type": "string",
+          "description": "Policy to update."
+        },
+        "addRules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/IpAllowlistIntentRule"
+          },
+          "description": "CIDRs to add. May be empty."
+        },
+        "removeRules": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "CIDRs to remove. May be empty."
+        }
+      },
+      "required": ["allowlistId", "addRules", "removeRules"]
+    },
+    "UpdateIpAllowlistRulesRequest": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["ACTIVITY_TYPE_UPDATE_IP_ALLOWLIST_RULES"]
+        },
+        "timestampMs": {
+          "type": "string",
+          "description": "Timestamp (in milliseconds) of the request, used to verify liveness of user requests."
+        },
+        "organizationId": {
+          "type": "string",
+          "description": "Unique identifier for a given Organization."
+        },
+        "parameters": {
+          "$ref": "#/definitions/UpdateIpAllowlistRulesIntent"
+        },
+        "generateAppProofs": {
+          "type": "boolean",
+          "x-nullable": true
+        }
+      },
+      "required": ["type", "timestampMs", "organizationId", "parameters"]
+    },
+    "UpdateIpAllowlistRulesResult": {
+      "type": "object"
     },
     "UpdateMfaPolicyIntent": {
       "type": "object",
@@ -23623,73 +24119,11 @@
       },
       "required": ["organizationId"]
     },
-    "UsageControlAggregation": {
-      "type": "object",
-      "properties": {
-        "method": {
-          "$ref": "#/definitions/UsageControlAggregationMethod",
-          "description": "Method that aggregates matching data points."
-        },
-        "operator": {
-          "$ref": "#/definitions/UsageControlAggregationOperator",
-          "description": "Comparison between the aggregate and the threshold."
-        },
-        "threshold": {
-          "type": "string",
-          "description": "Non-negative base-10 decimal string with at most 46 integer digits and 32 fractional digits."
-        },
-        "window": {
-          "$ref": "#/definitions/UsageControlAggregationWindow",
-          "description": "Time window for the aggregation."
-        },
-        "groupBy": {
-          "$ref": "#/definitions/UsageControlAggregationGroupBy",
-          "description": "Scope that partitions matching data before aggregation."
-        }
-      },
-      "required": ["method", "operator", "threshold", "window", "groupBy"]
-    },
-    "UsageControlAggregationGroupBy": {
-      "type": "object",
-      "properties": {
-        "organization": {
-          "$ref": "#/definitions/UsageControlAggregationGroupByOrganization",
-          "description": "Uses one shared bucket for the Organization."
-        },
-        "user": {
-          "$ref": "#/definitions/UsageControlAggregationGroupByUser",
-          "description": "Uses one bucket for each User."
-        },
-        "wallet": {
-          "$ref": "#/definitions/UsageControlAggregationGroupByWallet",
-          "description": "Uses one bucket for each Wallet."
-        }
-      }
-    },
-    "UsageControlAggregationGroupByOrganization": {
-      "type": "object"
-    },
-    "UsageControlAggregationGroupByUser": {
-      "type": "object"
-    },
-    "UsageControlAggregationGroupByWallet": {
-      "type": "object"
-    },
     "UsageControlAggregationMethod": {
       "type": "string",
       "enum": [
         "USAGE_CONTROL_AGGREGATION_METHOD_SUM",
         "USAGE_CONTROL_AGGREGATION_METHOD_COUNT"
-      ]
-    },
-    "UsageControlAggregationOperator": {
-      "type": "string",
-      "enum": [
-        "USAGE_CONTROL_AGGREGATION_OPERATOR_LESS_THAN",
-        "USAGE_CONTROL_AGGREGATION_OPERATOR_LESS_THAN_OR_EQUAL",
-        "USAGE_CONTROL_AGGREGATION_OPERATOR_EQUAL",
-        "USAGE_CONTROL_AGGREGATION_OPERATOR_GREATER_THAN_OR_EQUAL",
-        "USAGE_CONTROL_AGGREGATION_OPERATOR_GREATER_THAN"
       ]
     },
     "UsageControlAggregationWindow": {
@@ -23719,6 +24153,24 @@
       },
       "required": ["duration"]
     },
+    "UsageControlBudget": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "$ref": "#/definitions/UsageControlAggregationMethod",
+          "description": "Method that aggregates matching data points."
+        },
+        "limit": {
+          "type": "string",
+          "description": "Non-negative base-10 decimal string with at most 46 integer digits and 32 fractional digits."
+        },
+        "window": {
+          "$ref": "#/definitions/UsageControlAggregationWindow",
+          "description": "Time window for the aggregation."
+        }
+      },
+      "required": ["method", "limit", "window"]
+    },
     "UsageControlDataSource": {
       "type": "object",
       "properties": {
@@ -23733,27 +24185,7 @@
       }
     },
     "UsageControlDataSourceActivityExecution": {
-      "type": "object",
-      "properties": {
-        "filter": {
-          "$ref": "#/definitions/UsageControlDataSourceActivityExecutionFilter",
-          "x-nullable": true,
-          "description": "Filters activity executions by type."
-        }
-      }
-    },
-    "UsageControlDataSourceActivityExecutionFilter": {
-      "type": "object",
-      "properties": {
-        "activity": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "$ref": "#/definitions/UsageControlDataSourceFilterActivity"
-          },
-          "description": "Activity types whose executions are included."
-        }
-      }
+      "type": "object"
     },
     "UsageControlDataSourceChainAssetTransfer": {
       "type": "object",
@@ -23765,16 +24197,6 @@
             "$ref": "#/definitions/UsageControlDataSourceChainAssetTransferDefinition"
           },
           "description": "Assets whose transfers are included in the data source."
-        },
-        "filter": {
-          "$ref": "#/definitions/UsageControlDataSourceChainAssetTransferFilter",
-          "x-nullable": true,
-          "description": "Filters asset transfers by activity type."
-        },
-        "phase": {
-          "$ref": "#/definitions/UsageControlDataSourcePhase",
-          "x-nullable": true,
-          "description": "Selects when to measure an asset transfer."
         }
       },
       "required": ["definition"]
@@ -23795,47 +24217,104 @@
       },
       "required": ["caip19", "decimals"]
     },
-    "UsageControlDataSourceChainAssetTransferFilter": {
+    "UsageControlScope": {
       "type": "object",
       "properties": {
+        "user": {
+          "$ref": "#/definitions/UsageControlScopeUser",
+          "x-nullable": true,
+          "description": "Limits the scope of the usage control to particular Users."
+        },
+        "wallet": {
+          "$ref": "#/definitions/UsageControlScopeWallet",
+          "x-nullable": true,
+          "description": "Limits the scope of the usage control to particular Wallets."
+        },
+        "walletAccount": {
+          "$ref": "#/definitions/UsageControlScopeWalletAccount",
+          "x-nullable": true,
+          "description": "Limits the scope of the usage control to particular Wallet Accounts."
+        },
         "activity": {
+          "$ref": "#/definitions/UsageControlScopeActivity",
+          "x-nullable": true,
+          "description": "Limits the scope of the usage control to particular Activity Types."
+        }
+      }
+    },
+    "UsageControlScopeActivity": {
+      "type": "object",
+      "properties": {
+        "types": {
           "type": "array",
           "items": {
-            "type": "object",
-            "$ref": "#/definitions/UsageControlDataSourceFilterActivity"
+            "type": "string"
           },
-          "description": "Activity types whose asset transfers are included."
-        }
-      }
-    },
-    "UsageControlDataSourceFilterActivity": {
-      "type": "object",
-      "properties": {
-        "activityType": {
-          "type": "string",
-          "description": "Name of an activity type to include, such as `ACTIVITY_TYPE_SOL_SEND_TRANSACTION`."
+          "description": "List of Activity Types for which the control will capture the usage. If empty, the control will apply to all supported Activity Types."
         }
       },
-      "required": ["activityType"]
+      "required": ["types"]
     },
-    "UsageControlDataSourcePhase": {
+    "UsageControlScopeAggregation": {
+      "type": "string",
+      "enum": [
+        "USAGE_CONTROL_SCOPE_AGGREGATION_SHARED",
+        "USAGE_CONTROL_SCOPE_AGGREGATION_PER"
+      ]
+    },
+    "UsageControlScopeUser": {
       "type": "object",
       "properties": {
-        "signature": {
-          "$ref": "#/definitions/UsageControlDataSourcePhaseSignature",
-          "description": "Measures the transfer when Turnkey signs the transaction and returns it to the user."
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "List of User IDs for which the control will capture the usage. If empty, the control will apply to all Users."
         },
-        "submission": {
-          "$ref": "#/definitions/UsageControlDataSourcePhaseSubmission",
-          "description": "Reserved for future use. Measures the transfer after the transaction lands on chain."
+        "aggregation": {
+          "$ref": "#/definitions/UsageControlScopeAggregation",
+          "x-nullable": true,
+          "description": "Defines how the usage control is aggregated for the specified Users."
         }
-      }
+      },
+      "required": ["ids"]
     },
-    "UsageControlDataSourcePhaseSignature": {
-      "type": "object"
+    "UsageControlScopeWallet": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "List of Wallet IDs for which the control will capture the usage. If empty, the control will apply to all Wallets."
+        },
+        "aggregation": {
+          "$ref": "#/definitions/UsageControlScopeAggregation",
+          "x-nullable": true,
+          "description": "Defines how the usage control is aggregated for the specified Wallets."
+        }
+      },
+      "required": ["ids"]
     },
-    "UsageControlDataSourcePhaseSubmission": {
-      "type": "object"
+    "UsageControlScopeWalletAccount": {
+      "type": "object",
+      "properties": {
+        "addresses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "List of Wallet Account addresses for which the control will capture the usage. If empty, the control will apply to all Wallet Accounts."
+        },
+        "aggregation": {
+          "$ref": "#/definitions/UsageControlScopeAggregation",
+          "x-nullable": true,
+          "description": "Defines how the usage control is aggregated for the specified Wallet Accounts."
+        }
+      },
+      "required": ["addresses"]
     },
     "UsageType": {
       "type": "string",

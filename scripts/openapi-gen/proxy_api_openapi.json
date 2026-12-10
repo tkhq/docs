@@ -42,13 +42,45 @@
         }
       }
     },
+    "/v1/init_oauth2_authenticate_v2": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Init OAuth 2.0 Authenticate V2",
+        "description": "Initialize an encryption target for OAuth 2.0 authentication.",
+        "operationId": "InitOAuth2AuthenticateV2",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InitOAuth2AuthenticateV2Request"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InitOAuth2AuthenticateV2Response"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/oauth2_authenticate": {
       "post": {
         "tags": [
           "Auth"
         ],
         "summary": "OAuth 2.0 Authenticate",
-        "description": "Authenticate with an OAuth 2.0 provider and receive an OIDC token issued by Turnkey in response.",
+        "description": "Deprecated: use InitOAuth2AuthenticateV2 and OAuth2AuthenticateV2.",
         "operationId": "OAuth2Authenticate",
         "requestBody": {
           "content": {
@@ -67,6 +99,39 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OAuth2AuthenticateResponse"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": true
+      }
+    },
+    "/v1/oauth2_authenticate_v2": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "OAuth 2.0 Authenticate V2",
+        "description": "Authenticate with an OAuth 2.0 provider using encrypted client inputs and receive a Turnkey OIDC token.",
+        "operationId": "OAuth2AuthenticateV2",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuth2AuthenticateV2Request"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuth2AuthenticateV2Response"
                 }
               }
             }
@@ -703,7 +768,7 @@
         "properties": {
           "filterType": {
             "type": "string",
-            "description": "Specifies the type of filter to apply, i.e 'CREDENTIAL_ID', 'NAME', 'USERNAME', 'EMAIL', 'PHONE_NUMBER', 'OIDC_TOKEN', 'OAUTH_CLAIM', 'PUBLIC_KEY', or 'WALLET_AUTH_TOKEN'"
+            "description": "Specifies the type of filter to apply, i.e 'CREDENTIAL_ID', 'EMAIL', 'PHONE_NUMBER', 'OIDC_TOKEN', 'OAUTH_CLAIM', 'PUBLIC_KEY', or 'WALLET_AUTH_TOKEN'"
           },
           "filterValue": {
             "type": "string",
@@ -808,6 +873,39 @@
           "enabledProviders",
           "sessionExpirationSeconds",
           "organizationId"
+        ]
+      },
+      "InitOAuth2AuthenticateV2Request": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "description": "The client ID registered with the OAuth 2.0 provider."
+          },
+          "encryptionSuite": {
+            "$ref": "#/components/schemas/TransportEncryptionSuite"
+          }
+        },
+        "required": [
+          "clientId",
+          "encryptionSuite"
+        ]
+      },
+      "InitOAuth2AuthenticateV2Response": {
+        "type": "object",
+        "properties": {
+          "oauth2CredentialId": {
+            "type": "string",
+            "description": "The credential ID to include in the encrypted payload and subsequent authentication request."
+          },
+          "enclaveTargetMessage": {
+            "type": "string",
+            "description": "The enclave target message used to encrypt the OAuth authentication payload."
+          }
+        },
+        "required": [
+          "oauth2CredentialId",
+          "enclaveTargetMessage"
         ]
       },
       "InitOtpRequest": {
@@ -921,6 +1019,40 @@
           "oidcToken": {
             "type": "string",
             "description": "A Turnkey issued OIDC token to be used with the LoginWithOAuth activity"
+          }
+        },
+        "required": [
+          "oidcToken"
+        ]
+      },
+      "OAuth2AuthenticateV2Request": {
+        "type": "object",
+        "properties": {
+          "oauth2CredentialId": {
+            "type": "string",
+            "description": "The OAuth credential ID returned by InitOAuth2AuthenticateV2."
+          },
+          "encryptedMessage": {
+            "type": "string",
+            "description": "Encryption suite specific ciphertext of a JSON object containing organization_id, oauth2_credential_id, client_id, provider, auth_code, code_verifier, redirect_uri, nonce, and optional bearer_token_target_public_key. For enclave encrypt v1 this is a JSON-encoded ClientSendMsg encrypted to target_public_key. Use the expected organization, client ID, and provider from the client configuration."
+          },
+          "targetPublicKey": {
+            "type": "string",
+            "description": "Targeted transport encryption public key, from the enclave target message returned by InitOAuth2AuthenticateV2."
+          }
+        },
+        "required": [
+          "oauth2CredentialId",
+          "encryptedMessage",
+          "targetPublicKey"
+        ]
+      },
+      "OAuth2AuthenticateV2Response": {
+        "type": "object",
+        "properties": {
+          "oidcToken": {
+            "type": "string",
+            "description": "A Turnkey OIDC token bound to the nonce in the encrypted authentication payload."
           }
         },
         "required": [
@@ -1396,6 +1528,13 @@
         "required": [
           "organizationId",
           "userId"
+        ]
+      },
+      "TransportEncryptionSuite": {
+        "type": "string",
+        "enum": [
+          "TRANSPORT_ENCRYPTION_SUITE_ENCLAVE_ENCRYPT_V1",
+          "TRANSPORT_ENCRYPTION_SUITE_ENCLAVE_ENCRYPT_V2"
         ]
       },
       "VerifyOtpRequest": {
