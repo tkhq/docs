@@ -37,12 +37,17 @@ For signing, the transaction signing key stays in Turnkey. The sidecar uses an A
 
 ### Activity approval flow
 
-The sidecar [verifies the webhook signature](/features/webhooks/verify-signatures), freshness, and organization before evaluating the activity.
+The sidecar [verifies the webhook signature](/features/webhooks/verify-signatures), freshness, and organization, acknowledges the delivery, and then evaluates the activity and votes in the background.
 
 1. Your application submits a request; its submission counts as the initiator's approval.
 2. Turnkey records the activity as awaiting consensus and sends a signed webhook.
-3. The sidecar evaluates the activity and submits an approval or rejection for supported requests.
-4. Turnkey evaluates the vote and completes the activity, rejects it, or continues waiting for approvals.
+3. The sidecar verifies the webhook, queues the activity, and returns `204` right away.
+4. A background worker in the sidecar evaluates the activity and submits an approval or rejection for supported requests, retrying transient Turnkey API errors.
+5. Turnkey evaluates the vote and completes the activity, rejects it, or continues waiting for approvals.
+
+Turnkey allows about 1.5 seconds per webhook delivery attempt and does not redeliver once its attempts are exhausted. See [Retry behavior](/features/webhooks/overview#retry-behavior). Keep slow work, such as fetching the activity or calling a chain RPC, in the worker and out of the webhook handler. The response reflects only whether the sidecar accepted the delivery. It does not depend on the policy decision or on whether the vote was later submitted: an activity the sidecar goes on to reject is still acknowledged with `204`.
+
+The example keeps its queue in memory, so an activity that is queued when the sidecar restarts, or whose webhook never arrived, is not voted on and stays pending. For production, add a periodic sweep: [list activities](/api-reference/queries/list-activities) in `ACTIVITY_STATUS_CONSENSUS_NEEDED` and evaluate any the sidecar has not voted on. The example does not include this sweep.
 
 <Frame>
   <img src="/images/verifiable-cloud/custom-policy-approval-flow.svg" alt="Six stages: submit a request, await consensus, deliver a signed webhook, evaluate checks and vote, evaluate approvals, and retrieve the activity result." />
@@ -119,7 +124,7 @@ Turnkey preserves extra top-level fields in an API-key-stamped activity request.
 
 1. **Include the transaction context.** For [Sui](/features/networks/sui), include the serialized transaction bytes needed to reconstruct the intent message. For [Stellar](https://stellar.github.io/js-stellar-base/Transaction.html), include the transaction envelope XDR and network passphrase. Add this context before stamping the request, and send the exact body that was stamped. Update the client's request construction so the extra field is preserved.
 2. **Compute the digest as usual.** Use your existing signing flow to compute the transaction digest and submit it in `parameters.payload`, with the additional context alongside the request's standard fields.
-3. **Read the context in the sidecar.** After verifying the webhook, [fetch the activity](/api-reference/queries/get-activity) in your sidecar logic. The original request is available as a JSON string in the initiating vote's `message` within `activity.votes`, rather than in the parsed `intent`. Identify the original request by checking that the SHA-256 hash of its exact message bytes matches the activity's `sha256:` fingerprint, then read your context field.
+3. **Read the context in the sidecar.** In the sidecar's background worker, after the webhook has been acknowledged, [fetch the activity](/api-reference/queries/get-activity). The original request is available as a JSON string in the initiating vote's `message` within `activity.votes`, rather than in the parsed `intent`. Identify the original request by checking that the SHA-256 hash of its exact message bytes matches the activity's `sha256:` fingerprint, then read your context field.
 4. **Validate before voting.** Parse the supplied transaction and independently reconstruct its signing digest, including Sui's intent prefix or Stellar's network-specific signature base. Your sidecar should require an exact match with the activity's signing payload in addition to evaluating the rest of the policies.
 
 ## Next steps
