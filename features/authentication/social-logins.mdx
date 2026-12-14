@@ -251,41 +251,41 @@ We chose to name this feature "OAuth" because of the term familiarity: most Turn
 
 Below, some details and pointers about specific providers we've worked with before. If yours isn't listed below it does not mean it can't be supported: any OIDC provider should work with Turnkey's OAuth.
 
-### Google
+<Tip>
+  If you use `@turnkey/react-wallet-kit`, you don't need to build the Google, Apple, or Facebook flows yourself. `handleGoogleOauth()`, `handleAppleOauth()`, and `handleFacebookOauth()` run the full flow, including the nonce, PKCE, and the redirect. You set the client IDs and redirect URL in the dashboard, and the SDK reads them through the [Auth Proxy](/features/authentication/auth-proxy). See [Configuring OAuth](/solutions/embedded-wallets/integration-guide/react/auth#configuring-oauth).
+</Tip>
 
-This provider is extensively tested and supported. We've integrated it in our demo wallet (hosted at https://wallet.tx.xyz), along with Apple and Facebook:
+Our demo wallet, [demo-embedded-wallet](https://github.com/tkhq/demo-embedded-wallet) (hosted at https://wallet.tx.xyz), uses this approach for Google, Apple, and Facebook:
 
 <Frame>
   ![OAuth demo wallet](/images/authentication/img/oauth_demo_wallet.png)
 </Frame>
 
-The code is open-source, feel free to [check it out](https://github.com/tkhq/demo-embedded-wallet) for reference. The exact line where the OAuth component is loaded is here: [ui/src/screens/LandingScreen.tsx](https://github.com/tkhq/demo-embedded-wallet/blob/d4ec308e9ce0bf0da7b64da2b39e1a80c077eb82/ui/src/screens/LandingScreen.tsx#L384).
+The login screen is in [`src/components/auth.tsx`](https://github.com/tkhq/demo-embedded-wallet/blob/main/src/components/auth.tsx). It shows one component per provider, for the providers you enable in the dashboard.
 
-The main documentation for Google OIDC is available [here](https://github.com/tkhq/demo-embedded-wallet/blob/bf0e2292cbd2ee9cde6b241591b077fadf7ee71b/src/components/auth.tsx#L157).
+### Google
+
+This provider is extensively tested and supported. For an example, see [`src/components/google-auth.tsx`](https://github.com/tkhq/demo-embedded-wallet/blob/main/src/components/google-auth.tsx) in the demo wallet.
+
+Google's documentation for OIDC is [here](https://developers.google.com/identity/openid-connect/openid-connect).
 
 ### Apple
 
-Apple integration is also extensively tested and supported, and is integrated into our demo wallet (hosted at https://wallet.tx.xyz). The code provides an [example component](https://github.com/tkhq/demo-embedded-wallet/blob/bf0e2292cbd2ee9cde6b241591b077fadf7ee71b/src/components/apple-auth.tsx) as well as an [example redirect handler](https://github.com/tkhq/demo-embedded-wallet/blob/bf0e2292cbd2ee9cde6b241591b077fadf7ee71b/src/app/\(landing\)/oauth-callback/apple/page.tsx).
+This provider is extensively tested and supported. For an example, see [`src/components/apple-auth.tsx`](https://github.com/tkhq/demo-embedded-wallet/blob/main/src/components/apple-auth.tsx) in the demo wallet.
 
-Documentation for Apple OIDC can be found [here](https://developer.apple.com/documentation/signinwithapple/authenticating-users-with-sign-in-with-apple).
+Apple's documentation for OIDC is [here](https://developer.apple.com/documentation/signinwithapple/authenticating-users-with-sign-in-with-apple).
 
 ### Facebook
 
-Facebook OIDC requires a [manual flow with PFKE](https://developers.facebook.com/docs/facebook-login/guides/advanced/oidc-token/) (Proof for Key Exchange). This flow requires a few extra steps compared with Apple or Google. Specifically:
+Facebook issues OIDC tokens through the [Authorization Code flow with PKCE](https://developers.facebook.com/docs/facebook-login/guides/advanced/oidc-token/) (Proof Key for Code Exchange). This flow has more steps than Google or Apple:
 
-- You will need to generate a **code verifier** that can either be recalled (e.g. from a database) or reassembled in a later request.
-- You will need to provide a **code challenge** as a parameter of the OAuth redirect that is either the code verifier itself or the hash of the code verifier.
-- Instead of receiving the OIDC token after the OAuth flow, you will receive an **auth code** that must be exchanged for an OIDC token in a subsequent request. The code verifier and your app's ID are also required in this exchange.
+1. Generate a **code verifier**, and keep it until the user returns from Facebook.
+2. Send a **code challenge** (the SHA-256 hash of the code verifier) as a parameter of the OAuth redirect.
+3. Facebook returns an **authorization code**, not an OIDC token. Exchange the code for an OIDC token in a second request. This request also needs the code verifier, your app's client ID, and the redirect URL.
 
-In our example demo wallet, we opt to avoid using a database in the authentication process and instead generate our verification code serverside using the hash of a nonce and a secret salt value. The nonce is then passed to and returned from the Facebook API as a **state** parameter (see [the API spec](https://developers.facebook.com/docs/facebook-login/guides/advanced/oidc-token/) for details). Finally, the server reconstructs the verification code by re-hashing the nonce and the the salt. The full flow is displayed below:
+`handleFacebookOauth()` in `@turnkey/react-wallet-kit` does all of these steps in the browser. It does not need a backend. For an example, see [`src/components/facebook-auth.tsx`](https://github.com/tkhq/demo-embedded-wallet/blob/main/src/components/facebook-auth.tsx) in the demo wallet.
 
-<Frame>
-  ![Facebook OAuth flow](/images/authentication/img/facebook-oauth.png)
-</Frame>
-
-Code for the [redirect component](https://github.com/tkhq/demo-embedded-wallet/blob/bf0e2292cbd2ee9cde6b241591b077fadf7ee71b/src/components/facebook-auth.tsx), [OAuth callback](https://github.com/tkhq/demo-embedded-wallet/blob/bf0e2292cbd2ee9cde6b241591b077fadf7ee71b/src/app/\(landing\)/oauth-callback/facebook/page.tsx), and [code exchange](https://github.com/tkhq/demo-embedded-wallet/blob/bf0e2292cbd2ee9cde6b241591b077fadf7ee71b/src/actions/turnkey.ts#L54) are all available in the example wallet repo.
-
-If you prefer to use a database such as Redis instead of reassembling the verification code, you can store the verification code and retrieve it in the exchange stage using a lookup key either passed as **state** or stored in local browser storage.
+If you build the flow yourself, keep the code verifier where you can read it after the redirect, for example in browser storage or in a server-side store with a lookup key that you pass as the **state** parameter.
 
 ### Auth0
 
