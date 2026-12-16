@@ -9,6 +9,8 @@ sidebarTitle: "Base builders"
 
 By appending an encoded Builder Code to transaction data, you can track usage analytics on [base.dev](https://base.dev) and qualify for potential future rewards.
 
+The guide also covers transactions that Turnkey builds and broadcasts for you: [sponsored and batched sends](#sponsored-and-batched-transactions) and [Earn](#earn-transactions).
+
 ## Getting started
 
 The first step is to set up your Turnkey organization and account. By following the [Quickstart guide](/get-started/quickstart), you should have:
@@ -130,6 +132,57 @@ const hash = await client.sendTransaction({
 console.log("Transaction:", `https://basescan.org/tx/${hash}`);
 ```
 
+## Sponsored and batched transactions
+
+Base reads the Builder Code from the end of the outer transaction input. A [sponsored](/features/transaction-management/broadcasting/gas-sponsorship) or [batched](/features/transaction-management/broadcasting/send-transaction#batch-evm-calls) transaction wraps your calls inside a gas station call, so a suffix on your calldata is no longer at the end.
+
+Turnkey handles this for you. When a call's `data` ends with an ERC-8021 schema 0 suffix, Turnkey appends the same suffix to the end of the outer transaction input. Your calldata is not modified. In a batch, the suffix of the last call that carries one is used.
+
+Append the suffix to the calldata you pass to `ethSendTransaction`:
+
+```tsx
+import { concat, encodeFunctionData, erc20Abi } from "viem";
+
+const transferCalldata = encodeFunctionData({
+  abi: erc20Abi,
+  functionName: "transfer",
+  args: [recipient, amount],
+});
+
+const { sendTransactionStatusId } = await turnkeyClient
+  .apiClient()
+  .ethSendTransaction({
+    from: walletAddress,
+    caip2: "eip155:8453",
+    sponsor: true,
+    calls: [{ to: USDC, data: concat([transferCalldata, DATA_SUFFIX]) }],
+  });
+```
+
+For a batch, append the suffix to the `data` of one of the entries in `calls`. With `sponsor: false`, a single call is sent as a plain transaction, so its calldata is already the outer input.
+
+## Earn transactions
+
+[Earn](/features/transaction-management/earn) builds the transaction calldata for you, so pass the suffix as `evmDataSuffix` on the [deposit](/features/transaction-management/earn/deposit), [withdraw](/features/transaction-management/earn/withdraw), or [claim rewards](/features/transaction-management/earn/rewards) activity. It works for sponsored and non-sponsored transactions.
+
+```json
+{
+  "type": "ACTIVITY_TYPE_EARN_DEPOSIT",
+  "timestampMs": "<ms>",
+  "organizationId": "<org-id>",
+  "parameters": {
+    "wrapperAddress": "<wrapper-address>",
+    "signWith": "<wallet-account-address>",
+    "assets": "1000000",
+    "caip2": "eip155:8453",
+    "sponsor": true,
+    "evmDataSuffix": "<DATA_SUFFIX>"
+  }
+}
+```
+
+`evmDataSuffix` must be exactly one ERC-8021 schema 0 suffix, hex-encoded with a lowercase `0x` prefix, which is what `Attribution.toDataSuffix` returns. Other values are rejected, and so is `evmDataSuffix` on a Solana chain.
+
 ## Verify attribution
 
 To confirm your Builder Code is being appended correctly:
@@ -145,4 +198,5 @@ To confirm your Builder Code is being appended correctly:
 - [Base Builder Codes documentation](https://docs.base.org/base-chain/builder-codes/builder-codes)
 - [ERC-8021 specification](https://www.erc8021.com/)
 - [Turnkey viem integration](/sdks/web3/viem)
+- [Send a transaction](/features/transaction-management/broadcasting/send-transaction)
 - [Turnkey policy engine](/features/policies/overview)
