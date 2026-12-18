@@ -1,0 +1,213 @@
+---
+title: "Usage controls"
+description: "This page explains usage controls: limits on how much an organization signs or does over a time window, which policies check with `limits['<identifier>'].within_limit`"
+sidebarTitle: "Usage controls"
+---
+
+## Limiting usage over time
+
+A policy on its own looks at one activity at a time. It can allow a transfer of up to 1 ETH, but it cannot tell whether the same user already sent 1 ETH ten minutes ago. A **usage control** adds that memory. It totals past usage over a time window, adds the usage of the activity under evaluation, and compares the result to a limit.
+
+A usage control does not allow or deny anything by itself. A policy references it in its `condition`:
+
+```
+limits['<identifier>'].within_limit
+```
+
+The expression is `true` when the total, including the current activity, is at or below the control's limit. With usage controls you can express rules such as:
+
+- a user can send at most 1 ETH in any 24 hours;
+- each wallet can send at most 10,000 USDC per week;
+- an API key's user can sign at most 100 transactions per hour.
+
+<Note>
+  Usage controls are in early access. To enable them for your organization, contact Turnkey through [support](/support/overview).
+</Note>
+
+## Creating a usage control
+
+Create a usage control with the `ACTIVITY_TYPE_CREATE_USAGE_CONTROL` activity (`/public/v1/submit/create_usage_control`), or from **Security → Usage Controls** in the dashboard. Delete controls with `ACTIVITY_TYPE_DELETE_USAGE_CONTROLS`.
+
+```json
+{
+  "type": "ACTIVITY_TYPE_CREATE_USAGE_CONTROL",
+  "timestampMs": "<TIMESTAMP_MS>",
+  "organizationId": "<ORGANIZATION_ID>",
+  "parameters": {
+    "name": "ETH sent per user per day",
+    "identifier": "eth_daily",
+    "dataSource": {
+      "chainAssetTransfer": {
+        "definition": [{ "caip19": "eip155:1/slip44:60", "decimals": 18 }]
+      }
+    },
+    "budget": {
+      "method": "USAGE_CONTROL_AGGREGATION_METHOD_SUM",
+      "limit": "1",
+      "window": { "rolling": { "duration": 86400 } }
+    },
+    "appliesTo": {
+      "user": { "ids": [], "aggregation": "USAGE_CONTROL_SCOPE_AGGREGATION_PER" }
+    }
+  }
+}
+```
+
+This control gives every user their own budget of 1 ETH on Ethereum mainnet over a rolling 24 hours.
+
+A usage control has these parts:
+
+| Field | Description |
+| --- | --- |
+| `name` | A human-readable name. |
+| `identifier` | The name policies use to reference the control, as in `limits['eth_daily']`. It must match `^[A-Za-z_][A-Za-z0-9_]*$` and be unique within the organization. |
+| `dataSource` | What the control measures: transfers of an on-chain asset, or executed activities. See [Data sources](#data-sources). |
+| `budget` | How the control totals the data (`method`), the `limit` it compares the total to, and the time `window`. See [Budget](#budget). |
+| `appliesTo` | Optional. Which users, wallets, wallet accounts or activity types the control counts, and whether they share one budget or get one each. See [Scope](#scope). |
+
+An organization can have up to 100 usage controls.
+
+### Data sources
+
+Set exactly one data source.
+
+- **`chainAssetTransfer`** measures transfers of an on-chain asset. Give the asset as a [CAIP-19](https://chainagnostic.org/CAIPs/caip-19) identifier with its number of `decimals` (0 to 32). For example, native ETH on Ethereum mainnet is `eip155:1/slip44:60` with 18 decimals. A control currently supports one asset.
+- **`activityExecution`** measures completed activities. Use it with the `COUNT` method to limit how many activities run.
+
+Transfers are recorded for these activities:
+
+| Activity | Chains | What counts |
+| --- | --- | --- |
+| `ACTIVITY_TYPE_SIGN_TRANSACTION_V2` | Ethereum and other EVM chains, except Tempo | The native value, and an ERC-20 `transfer` or `transferFrom` when the token contract has an uploaded [smart contract interface](/features/policies/smart-contract-interfaces). |
+| `ACTIVITY_TYPE_SIGN_TRANSACTION_V2` | Solana | Top-level System Program SOL transfers, and Token or Token-2022 `transferChecked` and `transferCheckedWithFee` instructions that the signing account authorizes. For a transfer with a fee, the gross amount counts. |
+| `ACTIVITY_TYPE_SIGN_TRANSACTION` | Ethereum and other EVM chains, except Tempo | As for `SIGN_TRANSACTION_V2`. This activity signs with private keys only, so `wallet` and `walletAccount` scopes never select it. |
+
+Other chains and activity types record no transfers yet. Lamports moved by account creation or by a cross-program invocation (CPI) are not counted. A `transferFrom` counts against the user and wallet that sign it, not against the token holder.
+
+<Warning>
+  A signing activity that records no transfers still evaluates a transfer control and adds nothing to the total. This includes activities that sign and send in one step, such as `ACTIVITY_TYPE_ETH_SEND_TRANSACTION`. A policy that allows such an activity on `limits[...]` alone lets it move funds without limit. Always pin `activity.type` to an activity in the table above, as the examples on this page do.
+</Warning>
+
+### Budget
+
+| Field | Description |
+| --- | --- |
+| `method` | `USAGE_CONTROL_AGGREGATION_METHOD_SUM` adds up transfer amounts. Use it with `chainAssetTransfer`. `USAGE_CONTROL_AGGREGATION_METHOD_COUNT` counts activities. Use it with `activityExecution`. Other combinations are not supported yet. |
+| `limit` | A non-negative decimal string, at most 32 decimal places. For a `SUM`, the limit is in whole units of the asset: `"1"` with 18 decimals is 1 ETH. |
+| `window` | `rolling` with a `duration` in seconds, from 1 second to 365 days, counts usage in the last `duration` seconds. `infinite` counts all recorded usage. |
+
+Once usage controls are enabled for your organization, Turnkey records usage for every activity, whether or not a control exists. A new control therefore counts usage from before it was created, as far back as its window reaches.
+
+### Scope
+
+Without `appliesTo`, a control counts all usage in the organization in one shared budget. `appliesTo` narrows what the control counts:
+
+| Scope | Selects |
+| --- | --- |
+| `user` | Activities initiated by the listed user `ids`. Approvers are not counted. |
+| `wallet` | Transfers signed by an account in the listed wallet `ids`. |
+| `walletAccount` | Transfers signed by the listed wallet account `addresses`. |
+| `activity` | The listed activity `types`. |
+
+An empty list selects all users, wallets or wallet accounts. A list can have up to 100 entries. The `aggregation` of a `user`, `wallet` or `walletAccount` scope decides how the budget is shared:
+
+- `USAGE_CONTROL_SCOPE_AGGREGATION_SHARED` (the default): everything the scope selects shares one budget.
+- `USAGE_CONTROL_SCOPE_AGGREGATION_PER`: each user, wallet or wallet account gets its own budget.
+
+When you set more than one scope, a control counts only usage that matches all of them. These rules apply:
+
+- A control cannot set both `wallet` and `walletAccount`.
+- `wallet` and `walletAccount` scopes apply only to `chainAssetTransfer` controls. They apply only to activities that sign with a wallet account through `ACTIVITY_TYPE_SIGN_TRANSACTION_V2`. A signature made with a private key is not counted.
+- The listed users, wallets and wallet accounts must exist in the organization.
+- An `activity` scope is currently supported only for `activityExecution` controls.
+
+## Referencing a usage control in a policy
+
+Reference a control in a policy's `condition` with `limits['<identifier>'].within_limit`. The reference is a `bool`, and composes with the rest of the condition like any other expression. `within_limit` is the only field. Write `limits[` without a space.
+
+`within_limit` is `true` when:
+
+```
+usage in the window and scope + the current activity's usage <= limit
+```
+
+The current activity's own usage is included, so a transfer that would take the total over the limit is not within limit.
+
+Usage controls can be referenced only in a policy's `condition`. They are not available in `consensus`, in MFA policies or in session scopes.
+
+### Allow within a limit
+
+Write limits as an `EFFECT_ALLOW` policy whose condition requires `within_limit`. This user can sign Ethereum transactions until they have sent 1 ETH in the last 24 hours:
+
+```json
+{
+  "policyName": "Allow user <USER_ID> to send up to 1 ETH per day",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.any(user, user.id == '<USER_ID>')",
+  "condition": "activity.type == 'ACTIVITY_TYPE_SIGN_TRANSACTION_V2' && eth.tx.chain_id == 1 && limits['eth_daily'].within_limit"
+}
+```
+
+Once the user reaches the limit, this policy no longer applies, so the request is denied unless another policy allows it. As older transfers leave the rolling window, the user can sign again.
+
+### Count activities
+
+This control limits each user to 100 signed transactions per hour:
+
+```json
+{
+  "name": "Signatures per user per hour",
+  "identifier": "signatures_hourly",
+  "dataSource": { "activityExecution": {} },
+  "budget": {
+    "method": "USAGE_CONTROL_AGGREGATION_METHOD_COUNT",
+    "limit": "100",
+    "window": { "rolling": { "duration": 3600 } }
+  },
+  "appliesTo": {
+    "user": { "ids": [], "aggregation": "USAGE_CONTROL_SCOPE_AGGREGATION_PER" },
+    "activity": { "types": ["ACTIVITY_TYPE_SIGN_TRANSACTION_V2"] }
+  }
+}
+```
+
+```json
+{
+  "policyName": "Allow API user <USER_ID> to sign up to 100 transactions per hour",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.any(user, user.id == '<USER_ID>')",
+  "condition": "activity.type == 'ACTIVITY_TYPE_SIGN_TRANSACTION_V2' && limits['signatures_hourly'].within_limit"
+}
+```
+
+### When a control has no result
+
+A control that does not apply to the activity, or that Turnkey cannot evaluate, has no result. The policy that references it then [evaluates to an error](/features/policies/language#evaluation-errors-and-short-circuiting) and is ignored. A control has no result when:
+
+- no control has the identifier, for example because it was deleted. Deleting a control does not check whether policies reference it, and creating a policy does not check that the identifier exists.
+- its scope does not select the activity, for example a `user` scope that does not list the requesting user, or a `wallet` scope when the activity does not sign with a wallet.
+- it is a `chainAssetTransfer` control and the activity is not a signing activity.
+- Turnkey cannot read the transfers in the transaction. On EVM chains: a contract creation, a batched or sponsored transaction, or a legacy transaction without a chain ID. On Solana: a plain SPL `transfer` (which names no mint), a transfer whose authority is a multisig, or an account from an address lookup table.
+- its definition is not supported yet: more than one asset, an `activity` scope on a `chainAssetTransfer` control, or a `method` that does not match the data source.
+
+<Warning>
+  An ignored `EFFECT_DENY` policy does not deny. A policy such as `"effect": "EFFECT_DENY", "condition": "!limits['eth_daily'].within_limit"` stops denying whenever the control has no result. Prefer the `EFFECT_ALLOW` form above: when its control has no result, the policy does not allow, and the request is denied unless another policy allows it.
+</Warning>
+
+## How usage is recorded
+
+Usage is recorded when an activity completes, including one that completes after approval by several users. An activity that ends in any other status, such as one that is denied or fails, records nothing. An activity signed by an external signer stays pending and records nothing yet.
+
+Usage is recorded after the activity completes. If Turnkey cannot record it, the activity still succeeds and its usage is not counted.
+
+A transfer amount is the amount the signed transaction requests. Turnkey records it at signing time, whether or not the transaction is later broadcast or confirmed on-chain.
+
+Solana transfers are recorded for both Solana mainnet and devnet. A devnet transfer therefore counts toward a mainnet limit.
+
+## Activities in an organization with usage controls
+
+To total usage correctly, Turnkey runs the activities of an organization one at a time once any of its policies references a usage control. This applies to every activity in the organization, not only the ones a control counts.
+
+Only the organization's own policies count here. If a parent organization's policies reference usage controls, an activity in a sub-organization that a parent user approves fails with `FAILED_PRECONDITION`.
+
+Most activities still complete in the same request. When another activity of the organization is running, Turnkey queues the new activity instead, and the response can return before the activity completes. Poll [`get_activity`](/api-reference/queries/get-activity) until the activity reaches a final status.
