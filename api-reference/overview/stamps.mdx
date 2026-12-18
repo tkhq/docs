@@ -26,15 +26,15 @@ signature scheme. To create a valid, API key stamped request follow these steps:
       Sign the JSON-encoded POST body with your API key to produce a `signature` (DER-encoded)
    </Step>
    <Step>
-      Hex encode the `signature`
+      Encode the `signature`. Use hex for `SIGNATURE_SCHEME_TK_API_P256`, `SIGNATURE_SCHEME_TK_API_SECP256K1`, `SIGNATURE_SCHEME_TK_API_ED25519`, and `SIGNATURE_SCHEME_TK_API_SECP256K1_EIP191`. Use unpadded base64url for `SIGNATURE_SCHEME_TK_API_ML_DSA_44`.
 
    </Step>
    <Step>
       Create a JSON-encoded stamp:
 
-         * `publicKey`: the public key of the API key. Turnkey supports multiple API key curves: `API_KEY_CURVE_P256, API_KEY_CURVE_SECP256K1, API_KEY_CURVE_ED25519`
+         * `publicKey`: the hex-encoded public key of the API key. For `API_KEY_CURVE_ML_DSA_44`, pass the hex-encoded SHA-256 of the public key. Turnkey supports `API_KEY_CURVE_P256, API_KEY_CURVE_SECP256K1, API_KEY_CURVE_ED25519, API_KEY_CURVE_ML_DSA_44`
          * `signature`: the signature produced by the API key
-         * `scheme`: the signature scheme used to sign the request, matching the curve of the `publicKey`. The supported schemes are: `SIGNATURE_SCHEME_TK_API_P256, SIGNATURE_SCHEME_TK_API_SECP256K1, SIGNATURE_SCHEME_TK_API_ED25519, SIGNATURE_SCHEME_TK_API_SECP256K1_EIP191`
+         * `scheme`: the signature scheme used to sign the request, matching the curve of the `publicKey`. The supported schemes are: `SIGNATURE_SCHEME_TK_API_P256, SIGNATURE_SCHEME_TK_API_SECP256K1, SIGNATURE_SCHEME_TK_API_ED25519, SIGNATURE_SCHEME_TK_API_SECP256K1_EIP191, SIGNATURE_SCHEME_TK_API_ML_DSA_44`
    </Step>
    <Step>
       Base64URL encode the stamp
@@ -121,7 +121,7 @@ To create a valid attested stamp:
 
 ## Stampers
 
-Our [JS SDK](https://github.com/tkhq/sdk) and [CLI](https://github.com/tkhq/tkcli) abstract request stamping for you. If you choose to use an independent client, you will need to implement this yourself. For reference, check out our implementations:
+Our [JS SDK](https://github.com/tkhq/sdk) and [`tk`](https://github.com/tkhq/tk) abstract request stamping for you. The previous CLI, [`tkcli`](https://github.com/tkhq/tkcli), is deprecated. If you choose to use an independent client, you will need to implement this yourself. For reference, check out our implementations:
 
 <CardGroup cols={1}>
   <Card title="API Key Stamper" href="https://github.com/tkhq/sdk/blob/main/packages/api-key-stamper" icon="github" iconType="solid" horizontal />
@@ -130,17 +130,14 @@ Our [JS SDK](https://github.com/tkhq/sdk) and [CLI](https://github.com/tkhq/tkcl
   <Card title="iFrame Stamper" href="https://github.com/tkhq/sdk/tree/main/packages/iframe-stamper" icon="github" iconType="solid" horizontal />
   <Card title="Telegram Cloud Storage Stamper" href="https://github.com/tkhq/sdk/tree/main/packages/telegram-cloud-storage-stamper" icon="github" iconType="solid" horizontal />
   <Card title="IndexedDb Stamper" href="https://github.com/tkhq/sdk/tree/main/packages/indexed-db-stamper" icon="github" iconType="solid" horizontal />
-  <Card title="CLI" href="https://github.com/tkhq/tkcli/blob/main/src/cmd/turnkey/pkg/request.go" icon="github" iconType="solid" horizontal />
+  <Card title="CLI" href="https://github.com/tkhq/tk" icon="github" iconType="solid" horizontal />
   <Card title="Wallet Stamper" href="https://github.com/tkhq/sdk/tree/main/packages/wallet-stamper" icon="github" iconType="solid" horizontal />
 </CardGroup>
 
-Our CLI has a `--no-post` option to generate stamps without sending anything over the network. This is a useful tool should you have trouble with debugging stamping-related logic. A sample command might look something like:
+`tk` can print a stamp without sending the request. Pass `--stamp-only` to [`tk request`](https://github.com/tkhq/tk/blob/main/docs/commands.md#tk-request):
 
-```json
-turnkey request --no-post --host api.turnkey.com --path /api/v1/sign --body '{"payload": "hello from TKHQ"}'
-{
-   "curlCommand": "curl -X POST -d'{\"payload\": \"hello from TKHQ\"}' -H'X-Stamp: eyJwdWJsaWNLZXkiOiIwMzI3YTUwMDMyZTZmMDYzMWQ1NjA1YjZhZGEzMmI3NzkwNzRmMzQ2ZTgxYjY4ZTEyODAxNjQwZjFjOWVlMDNkYWUiLCJzaWduYXR1cmUiOiIzMDQ0MDIyMDM2MjNkZWZkNjE4ZWIzZTIxOTk3MDQ5NjQwN2ViZTkyNDQ3MzE3ZGFkNzVlNDEyYmQ0YTYyNjdjM2I1ZTIyMjMwMjIwMjQ1Yjc0MDg0OGE3MmQwOGI2MGQ2Yzg0ZjMzOTczN2I2M2RiM2JjYmFkYjNiZDBkY2IxYmZiODY1NzE1ZDhiNSIsInNjaGVtZSI6IlNJR05BVFVSRV9TQ0hFTUVfVEtfQVBJX1AyNTYifQ' -v 'https://api.turnkey.com/api/v1/sign'",
-   "message": "{\"payload\": \"hello from TKHQ\"}",
-   "stamp": "eyJwdWJsaWNLZXkiOiIwMzI3YTUwMDMyZTZmMDYzMWQ1NjA1YjZhZGEzMmI3NzkwNzRmMzQ2ZTgxYjY4ZTEyODAxNjQwZjFjOWVlMDNkYWUiLCJzaWduYXR1cmUiOiIzMDQ0MDIyMDM2MjNkZWZkNjE4ZWIzZTIxOTk3MDQ5NjQwN2ViZTkyNDQ3MzE3ZGFkNzVlNDEyYmQ0YTYyNjdjM2I1ZTIyMjMwMjIwMjQ1Yjc0MDg0OGE3MmQwOGI2MGQ2Yzg0ZjMzOTczN2I2M2RiM2JjYmFkYjNiZDBkY2IxYmZiODY1NzE1ZDhiNSIsInNjaGVtZSI6IlNJR05BVFVSRV9TQ0hFTUVfVEtfQVBJX1AyNTYifQ"
-}
+```bash
+tk request --stamp-only --path /public/v1/submit/sign_transaction --body '{"payload": "hello from TKHQ"}'
 ```
+
+The `X-Stamp` value is base64url-encoded JSON, same as above.

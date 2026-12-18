@@ -4,6 +4,8 @@ description: "This quickstart will guide you through Turnkey’s onboarding, add
 sidebarTitle: "CLI"
 ---
 
+`tk` is the Turnkey CLI. The previous CLI, `tkcli` (`turnkey`), is deprecated. Use [`tk`](https://github.com/tkhq/tk).
+
 ## Create your Turnkey organization
 
 - Visit
@@ -32,24 +34,32 @@ export ORGANIZATION_ID="<Your Org ID>"
 Turnkey API Keys are generic public / private key pairs that allow you to make requests to our API.
 To generate a new key pair, we'll use the Turnkey CLI.
 
-#### Installing `turnkey`
+#### Installing `tk`
 
 ```bash
-brew install tkhq/tap/turnkey
+curl --proto '=https' --tlsv1.2 -LsSf https://raw.githubusercontent.com/tkhq/tk/main/install.sh | sh
 ```
-
-We are employing [Homebrew](https://brew.sh/) in this guide as a quick and easy install path. For an
-installation path that **requires no trust in external parties**, refer to our
-[CLI repo](https://github.com/tkhq/tkcli).
 
 #### Generate an API key
 
+P-256 is the default:
+
 ```bash
-turnkey generate api-key --organization $ORGANIZATION_ID --key-name quickstart
+tk api-key generate
 ```
 
-When you run this command, Turnkey’s CLI generates an API key pair and **stores the API private key
-locally**. Copy the `publicKey` field in the output. In the next step, we'll add this to our User.
+To generate an ML-DSA-44 key instead:
+
+```bash
+tk api-key generate --curve ml-dsa-44
+```
+
+`tk` writes the private key to a credential file under `~/.config/turnkey/tk/api-keys/` and prints the public key to register. For ML-DSA-44 that public key is 2,624 hex characters. Register that value, not the key id `tk` uses in later output. To create a named profile at the same time:
+
+```bash
+tk profile create --profile-name quickstart --organization-id $ORGANIZATION_ID
+tk profile create --profile-name quickstart --organization-id $ORGANIZATION_ID --curve ml-dsa-44
+```
 
 #### Add your public API key
 
@@ -63,34 +73,30 @@ Click on "New API key" and click "+ Advanced Settings" to add the CLI-generated 
 You'll be required to authenticate with the same authenticator used during onboarding. After this
 succeeds, you should be all set to interact with our API.
 
-NOTES:
-
-- if you would like to manually copy your locally stored public/private API key files (e.g.
-  `key.public`, `key.private`), you will have to save the files without newlines (which occupy extra
-  bytes). For example, for VIM, use `:set binary noeol` or `:set binary noendofline` before writing.
-
 ## Create a wallet
 
 Wallets are collections of cryptographic key pairs typically used for sending and receiving digital
 assets. To create one, we need to provide a name:
 
 ```bash
-turnkey wallets create --name default --key-name quickstart
+tk wallet create --input-json "$(cat <<'EOF'
+{
+  "walletName": "default",
+  "accounts": [{
+    "curve": "CURVE_SECP256K1",
+    "pathFormat": "PATH_FORMAT_BIP32",
+    "path": "m/44'/60'/0'/0/0",
+    "addressFormat": "ADDRESS_FORMAT_ETHEREUM"
+  }]
+}
+EOF
+)"
 ```
 
-## Create an Ethereum account
-
-To create a cryptographic key pair on our new Wallet, we need to pass our desired address format:
+This command creates the wallet and an Ethereum account. The result includes an Ethereum address (for example `0x08cb1216C95149DF66978b574E484869512CE2bF`) and a wallet id. List accounts with:
 
 ```bash
-turnkey wallets accounts create --wallet default --address-format ADDRESS_FORMAT_ETHEREUM --key-name quickstart
-```
-
-This command will produce an Ethereum address (e.g. `0x08cb1216C95149DF66978b574E484869512CE2bF`)
-that we'll need to sign a transaction. You can see your new Wallet account with:
-
-```bash
-turnkey wallets accounts list --wallet default --key-name quickstart
+tk wallet account list --wallet-id <wallet id>
 ```
 
 ## Sign a transaction
@@ -100,8 +106,8 @@ Now you can sign an Ethereum transaction with this new address with our
 `unsignedTransaction` below with your own. You can use our
 [simple transaction generator](https://build.tx.xyz) if you need a quick transaction for testing:
 
-```json
-turnkey request --path /public/v1/submit/sign_transaction --body '{
+```bash
+tk request --path /public/v1/submit/sign_transaction --body '{
     "timestampMs": "'"$(date +%s)"'000",
     "type": "ACTIVITY_TYPE_SIGN_TRANSACTION_V2",
     "organizationId": "'"$ORGANIZATION_ID"'",
@@ -110,8 +116,10 @@ turnkey request --path /public/v1/submit/sign_transaction --body '{
       "signWith": "<Your Ethereum address>",
       "unsignedTransaction": "<Your Transaction>"
     }
-}' --key-name quickstart
+}'
 ```
+
+`tk` stamps this request with the active profile. Select one with `tk profile use --profile-name quickstart` or pass `--profile quickstart`.
 
 If you'd like to broadcast your transaction, you can easily do so via
 [Etherscan](https://etherscan.io/pushTx).
