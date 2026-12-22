@@ -739,8 +739,9 @@ These rules apply to policy conditions. [Session profile](/features/authenticati
 scopes do not use them: an evaluation error on either side of `&&` or `||` in a scope denies the
 request, so a scope that uses keywords from two chains, such as
 `eth.tx.value > 0 || solana.tx.transfers.count() > 0`, denies requests on both chains.
-[MFA policy](/features/authentication/mfa/overview#evaluation-order) conditions handle some errors
-differently too.
+[MFA policy](/features/authentication/mfa/overview#missing-data-skips-the-policy) conditions follow
+the rules in the table, and a skipped MFA policy does not require its factors. Unlike in other
+policies, an error in the condition itself, such as a type error, fails the request.
 
 ### Example: one policy for two activities
 
@@ -1458,7 +1459,7 @@ compare them with strings:
 }
 ```
 
-- Reading a key the request does not carry is an evaluation error. An erroring `EFFECT_ALLOW` policy does not allow, and an erroring `EFFECT_DENY` policy does not deny, so a deny policy on `request_context` can be skipped by omitting the key. Prefer allow policies when gating on request context.
+- Reading a key that is not present in `secret.static_properties` or `request_context` is an evaluation error, including in a negative condition such as `secret.static_properties['tier'] != 'low'`. An erroring `EFFECT_ALLOW` policy does not allow, and an erroring `EFFECT_DENY` policy does not deny, so a deny policy on `request_context` can be skipped by omitting the key. Prefer allow policies when gating on either map. An erroring [MFA policy](/features/authentication/mfa/overview#missing-data-skips-the-policy) does not require its factors.
 - An export that repeats a key within one secret's request context is rejected before policy evaluation.
 
 See [Managed Secrets](/features/secrets#request-context) for how request context is set and signed, and the [key management solutions](/solutions/key-management/overview) for more policies.
