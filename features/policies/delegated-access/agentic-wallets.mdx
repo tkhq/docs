@@ -93,11 +93,13 @@ const daUser = await fetchOrCreateP256ApiKeyUser({
 
 ### 3. define policies
 
-Scope the agent's authority with policies:
+**Transfers to approved destinations**
+
+Set `TREASURY_ADDRESS` to the approved recipient address.
 
 ```typescript
 const policies = [{
-  policyName: "Allow agent to send to treasury",
+  policyName: "Allow trading agent to send to treasury",
   effect: "EFFECT_ALLOW",
   consensus: `approvers.any(user, user.id == '${daUser.userId}')`,
   condition: `eth.tx.to == '${TREASURY_ADDRESS}'`,
@@ -106,15 +108,18 @@ const policies = [{
 await fetchOrCreatePolicies({ policies });
 ```
 
-For more complex scoping:
+**[Swaps](/features/transaction-management/swap)** (output returns to the agent's wallet)
 
 ```json
 {
+  "policyName": "Allow trading agent to swap on its wallet",
   "effect": "EFFECT_ALLOW",
-  "consensus": "approvers.any(user, user.id == '<AGENT_ID>')",
-  "condition": "eth.tx.to == '<UNISWAP_ROUTER>' && eth.tx.data[0..10] == '0x38ed1739' && eth.tx.chain_id == 1"
+  "consensus": "approvers.any(user, user.id == '<AGENT_USER_ID>')",
+  "condition": "activity.kind == 'EXECUTE_SWAP' && wallet.id == '<AGENT_WALLET_ID>' && activity.params.destination_address == ''"
 }
 ```
+
+Requiring an empty `destination_address` blocks cross-protocol swaps, which are the only swaps that can send output to another address.
 
 ### 4. sign transactions
 
@@ -147,7 +152,7 @@ const tx = await signer.connect(provider).sendTransaction({
 
 ### Autonomous trading agent
 
-An AI agent that analyzes market data and executes trades on a DEX. The agent has a dedicated wallet with policies scoped to the DEX router contract and specific token pairs. For higher-value trades, a consensus policy requires both the agent and a risk-assessment service (another Turnkey user) to approve the transaction.
+An AI agent analyzes market data and executes trades. Its policies allow it to swap within its dedicated wallet and send funds to approved destinations. For higher-value trades, a consensus policy requires both the agent and a risk-assessment service (another Turnkey user) to approve the transaction.
 
 ### DeFi yield optimizer
 
@@ -163,7 +168,7 @@ Multiple specialized agents share access to a wallet, each with different policy
 
 ## Security best practices
 
-**Principle of Least Privilege**: This is the single most important security practice for agentic wallets. An agent should only be able to do the minimum set of actions required for its task. If your agent sweeps funds to a treasury, it doesn't need permission to call arbitrary contracts. If it trades on Uniswap, restrict it to that router's address and the specific function selectors it uses.
+**Principle of Least Privilege**: This is the single most important security practice for agentic wallets. An agent should only be able to do the minimum set of actions required for its task. If your agent sweeps funds to a treasury, it doesn't need permission to call arbitrary contracts. If it only needs to trade, limit it to swaps that return output to its own wallet.
 
 **Prefer Client-Side DA Setup**:  When the end-user sets up delegated access from the frontend using their authenticated session, the DA user is created as non-root from the start. There is never a window where the agent has elevated privileges. The server-side approach requires temporarily adding the DA user to the root quorum, which introduces risk if the subsequent quorum update fails.
 
