@@ -3,35 +3,41 @@ title: "Overview"
 description: "Restrict API access to your Turnkey organization based on the source IP address of incoming requests."
 ---
 
-IP Allowlist is a security feature that lets you define a set of trusted CIDR blocks (IP ranges) at the parent organization level, ensuring that only requests originating from known, authorized networks can reach your organization's API. This feature applies to the parent organization only; sub-organizations are not subject to IP allowlist enforcement and cannot configure their own allowlists.
+IP Allowlist restricts which networks can call the Turnkey API. There are two kinds of allowlist, and you manage both from the parent organization:
+
+- A **parent organization only** allowlist checks every API request to the parent organization, for every sign-in method (API keys, passkeys and sessions). It never checks requests to sub-organizations.
+- An **API key** allowlist checks requests signed by one API key, on the parent organization and on its sub-organizations. The key can belong to a sub-organization user.
+
+**Dashboard requests are never checked**, so you can always use the Dashboard to fix a misconfigured allowlist.
 
 <CardGroup cols={2}>
-  <Card title="Organization-level" icon="building">
-    Applies to all API requests made to your organization, regardless of which API key is used. Acts as a global default.
+  <Card title="Parent organization only" icon="building">
+    Checks every API request to the parent organization, whatever sign-in method it uses: API keys, passkeys, or sessions (including sessions from email, SMS or OAuth login). The exception is a request signed by an API key that has its own enforced allowlist. Never checks requests to sub-organizations.
   </Card>
 
-  <Card title="API key-level" icon="key">
-    Applies only to requests authenticated with a specific API key. Overrides the organization-level allowlist for that key when present.
+  <Card title="API key" icon="key">
+    Checks requests signed by one API key, on the parent organization and on its sub-organizations. When enforced, it replaces the parent organization only allowlist for that key, so the key can be allowed from IPs that allowlist does not include.
   </Card>
 </CardGroup>
 
 This feature is ideal for:
 
 - Locking down production API keys to specific server IPs
-- Preventing API access from outside your organization's network
-- Enforcing per-key access controls across different environments
+- Locking a sub-organization's API keys to known servers
+- Preventing API access to your parent organization from outside your network
 
 ## Before you begin
 
 <Warning>
-  Enabling an organization-level allowlist with no CIDR rules configured will **block all API traffic**. Stage your rules with `enabled: false` first, verify they're correct, then set `enabled: true`.
+  Enforcing the parent organization only allowlist blocks every API request to the parent organization from an address that is not on it, including passkey and session requests. Create it with `enforced: false`, confirm your servers' IPs are on it, then turn enforcement on. The Dashboard is never blocked, and it will not turn this allowlist on until it has a CIDR.
 </Warning>
 
-- **IP allowlisting applies to the parent organization only.** Sub-organizations do not inherit the parent's allowlist rules and cannot create their own. API requests that authenticate against a sub-organization are not evaluated against any IP allowlist.
-- **The org-level allowlist must be enabled for API key-level rules to take effect.** If the org-level allowlist is disabled, API key-level allowlists are not enforced.
-- **Dashboard actions are never subject to IP allowlisting.** You can always use the Dashboard to manage your configuration, even if you misconfigure your rules via API.
-- **Auth-proxy requests are exempt from IP allowlisting.** Requests signed by your organization's auth-proxy are not evaluated against allowlist rules.
-- **Unresolvable source IPs default to fail-closed.** In rare cases, intermediary infrastructure may prevent Turnkey from resolving a request's source IP. The `onEvaluationError` parameter controls whether these requests are allowed (fail-open) or denied (fail-closed). It defaults to `DENY`.
+- **The parent organization only allowlist never checks sub-organizations.** Sub-organizations cannot create their own allowlists. To restrict a sub-organization's traffic, add an API key allowlist for each of its API keys.
+- **An API key allowlist is checked on its own.** It does not require the parent organization only allowlist to be on.
+- **Dashboard requests are never checked.** You can always use the Dashboard to fix a misconfigured allowlist.
+- **Auth-proxy requests are exempt.** Requests signed by your organization's auth proxy are not checked.
+- **Turnkey checks the IP your traffic leaves from.** If you use a VPN, Turnkey sees the VPN's address, which may be IPv6. Add the address Turnkey actually sees.
+- **A request whose source IP cannot be read is denied.**
 
 <Note>
   **IP Allowlisting** is available to [**Enterprise clients**](https://www.turnkey.com/pricing) on the **Scale tier** or higher. If you would like to access this feature please reach out to your Turnkey representative.
@@ -43,14 +49,14 @@ This feature is ideal for:
   <Step title="Define your CIDRs">
     Submit one or more CIDR blocks (e.g., `192.168.1.0/24`) with optional human-readable labels (e.g., `"Office VPN"`).
   </Step>
-  <Step title="Enable the allowlist">
-    When you're ready, set `enabled: true` to begin enforcement. Via the Dashboard, you can add rules and enable separately. Via the API, you can define rules and enable in a single `set_ip_allowlist` call — but we recommend staging rules with `enabled: false` first to verify your configuration.
+  <Step title="Turn on enforcement">
+    Create the allowlist with `enforced: false`, check the CIDRs, then turn enforcement on with `set_ip_allowlist_enforcement`. In the Dashboard, the parent organization only toggle stays off until the allowlist has a CIDR, and adding the first CIDR creates the allowlist with enforcement already on. API requests to the parent organization from any other address are blocked right away. To stage the allowlist before it takes effect, create it through the API with `enforced: false`.
   </Step>
-  <Step title="Requests are validated">
-    Any API request whose source IP does not fall within an allowed CIDR block is rejected automatically.
+  <Step title="Requests are checked">
+    A request checked against an enforced allowlist is rejected with `Permission denied` if its source IP is not in any of that allowlist's CIDRs. See [Precedence rules](#precedence-rules) for which allowlist applies to a request.
   </Step>
   <Step title="Update as needed">
-    Query the current allowlist with `get_ip_allowlist`, then resubmit the full updated rule set via `set_ip_allowlist`. There is no partial-update operation — each call fully replaces the existing rules.
+    `update_ip_allowlist_rules` adds and removes CIDRs. Deleting the last CIDR removes that allowlist.
   </Step>
 </Steps>
 
@@ -58,50 +64,49 @@ This feature is ideal for:
   IP Allowlist operations follow Turnkey's [activity model](/features/transaction-management). Creating or removing an allowlist is an auditable activity that goes through policy evaluation and approval before execution.
 </Note>
 
-## Organization-level vs. API key-level
+## Parent organization only vs. API key
 
-| Aspect | Organization-level | API key-level |
+| Aspect | Parent organization only | API key |
 | --- | --- | --- |
-| Scope | All API requests for the org | Requests using a specific API key only |
-| `publicKey` parameter | Omitted or `null` | Set to the API key's public key |
-| `enabled` parameter | Required (`true` or `false`) | Not applicable — always enforced if present |
-| Precedence | Default for all keys | Overrides the org-level allowlist for that key |
+| Scope | Requests to the parent organization | Requests signed by that API key, on the parent and its sub-organizations |
+| `allowlistType` | `IP_ALLOWLIST_TYPE_ORGANIZATION` | `IP_ALLOWLIST_TYPE_API_KEY` |
+| `publicKey` parameter | Omitted | Set to the API key's public key |
+| `enforced` | `true` or `false` | `true` or `false` |
+| Precedence | Used when the signing key has no enforced allowlist | Replaces the parent organization only allowlist for that key |
 | Limit | One per organization | One per API key |
 
 ### Precedence rules
 
-- The org-level allowlist **must be enabled** for API key-level allowlists to be evaluated.
-- If an API key has its own allowlist with one or more rules, only that key-level allowlist is checked for requests using that key. If the key-level allowlist exists but has no rules, evaluation falls back to the org-level allowlist.
-- If an API key does not have its own allowlist, the org-level allowlist is checked (if enabled).
-- If neither exists, requests are allowed from any IP.
+1. Dashboard requests and requests signed by your auth proxy are not checked.
+2. If an API key signed the request and that key has an enforced allowlist, only that allowlist is checked.
+3. Otherwise, if the request is to the parent organization and the parent organization only allowlist is enforced, that allowlist is checked.
+4. Otherwise the request is allowed.
+
+A request whose IP matches no CIDR in the checked allowlist is denied with `Permission denied`. (A parent organization only allowlist enforced with no CIDRs through the legacy `set_ip_allowlist` activity denies every request.)
 
 ## CIDR rules
 
 ### Format
 
-Both IPv4 and IPv6 are supported. The maximum prefix length is `/20` for IPv4 and `/48` for IPv6.
+Both IPv4 and IPv6 are supported. An IPv4 prefix must be `/0`, or `/20` or more specific. An IPv6 prefix must be `/0`, or `/48` or more specific.
 
 | Format | Examples |
 | --- | --- |
 | IPv4 | `10.0.0.0/20`, `192.168.1.0/24`, `203.0.113.42/32` (single IP) |
 | IPv6 | `2001:db8::/48`, `::1/128` (single IP) |
 
-CIDRs are normalized on submission — e.g., `192.168.1.100/24` becomes `192.168.1.0/24`.
+Host bits must be zero. `192.168.1.0/24` is accepted, and `192.168.1.100/24` is rejected.
 
 ### Labels
 
-Each rule accepts an optional `label` string for human-readable identification (e.g., `"Office VPN"`, `"Production Server"`). Labels are stored and returned in responses but have no effect on enforcement.
+Each rule accepts an optional `label` string of up to 255 characters for human-readable identification (e.g., `"Office VPN"`, `"Production Server"`). Labels are stored and returned in responses but have no effect on enforcement.
 
 ### Limits and validation
 
 - Maximum of **10 IPv4 CIDRs** and **10 IPv6 CIDRs** per allowlist (20 total)
-- Duplicate CIDRs within a single submission are automatically deduplicated — only the first occurrence and its label are kept
-- The `rules` array can be empty (creates an allowlist with no rules)
-- Invalid CIDRs are rejected with an error indicating the index and value that failed
-
-### Replacement semantics
-
-`set_ip_allowlist` always **fully replaces** the existing rule set. To add a single rule without losing existing ones, first retrieve the current rules with `get_ip_allowlist`, append your new rule, then resubmit the complete list.
+- Duplicate CIDRs are rejected
+- Creating an allowlist requires at least one CIDR
+- Invalid CIDRs are rejected
 
 ## API reference
 
@@ -109,242 +114,110 @@ All endpoints use `HTTP POST` and require a signed request body stamped with you
 
 | Endpoint | Description |
 | --- | --- |
-| `POST /public/v1/submit/set_ip_allowlist` | Create or update an IP allowlist |
-| `POST /public/v1/submit/remove_ip_allowlist` | Remove an IP allowlist |
-| `POST /public/v1/query/get_ip_allowlist` | Retrieve the current IP allowlist |
+| `POST /public/v1/submit/create_ip_allowlists` | Create up to 20 allowlists. Each needs at least one CIDR |
+| `POST /public/v1/submit/update_ip_allowlist_rules` | Add or remove CIDRs on an allowlist |
+| `POST /public/v1/submit/set_ip_allowlist_enforcement` | Turn an allowlist on or off |
+| `POST /public/v1/submit/delete_ip_allowlists` | Delete allowlists |
+| `POST /public/v1/query/get_ip_allowlist` | Retrieve one allowlist |
+| `POST /public/v1/query/list_ip_allowlists` | List the organization's allowlists |
 
-### Set IP allowlist
-
-Creates or updates an IP allowlist. If one already exists for the specified scope, it is fully replaced.
-
-```json Request body
-{
-  "type": "ACTIVITY_TYPE_SET_IP_ALLOWLIST",
-  "timestampMs": "<current-time-in-milliseconds>",
-  "organizationId": "<your-organization-id>",
-  "parameters": {
-    "rules": [
-      {
-        "cidr": "<cidr-block>",
-        "label": "<optional-label>"
-      }
-    ],
-    "enabled": true,
-    "publicKey": "<optional-api-key-public-key>",
-    "onEvaluationError": "DENY"
-  }
-}
-```
-
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `type` | string | Yes | Must be `"ACTIVITY_TYPE_SET_IP_ALLOWLIST"` |
-| `timestampMs` | string | Yes | Current timestamp in milliseconds (epoch) — used for request liveness verification |
-| `organizationId` | string | Yes | Your parent organization ID |
-| `parameters.rules` | array | Yes | Array of allowlist rules. Can be empty. |
-| `parameters.rules[].cidr` | string | Yes | CIDR block (e.g., `"192.168.1.0/24"`, `"2001:db8::/48"`) |
-| `parameters.rules[].label` | string | No | Optional human-readable label (e.g., `"Office VPN"`) |
-| `parameters.enabled` | boolean | No | Whether the allowlist is enforced. Only meaningful for org-level policies. |
-| `parameters.publicKey` | string | No | Public key of an API key. If omitted, the allowlist applies at the org level. |
-| `parameters.onEvaluationError` | string | No | `"ALLOW"` or `"DENY"` — controls behavior when the source IP cannot be determined |
-
-```json Response
-{
-  "activity": {
-    "id": "<activity-id>",
-    "organizationId": "<organization-id>",
-    "status": "ACTIVITY_STATUS_COMPLETED",
-    "type": "ACTIVITY_TYPE_SET_IP_ALLOWLIST",
-    "intent": {
-      "setIpAllowlistIntent": {
-        "rules": [
-          { "cidr": "10.0.0.0/20", "label": "Office" },
-          { "cidr": "192.168.1.0/24", "label": "VPN" }
-        ],
-        "enabled": true
-      }
-    },
-    "result": {
-      "setIpAllowlistResult": {}
-    }
-  }
-}
-```
-
-### Remove IP allowlist
-
-Deletes an IP allowlist and all its associated rules. After removal, access falls back to the next applicable allowlist or is allowed from all IPs.
-
-```json Request body
-{
-  "type": "ACTIVITY_TYPE_REMOVE_IP_ALLOWLIST",
-  "timestampMs": "<current-time-in-milliseconds>",
-  "organizationId": "<your-organization-id>",
-  "parameters": {
-    "publicKey": "<optional-api-key-public-key>"
-  }
-}
-```
-
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `type` | string | Yes | Must be `"ACTIVITY_TYPE_REMOVE_IP_ALLOWLIST"` |
-| `timestampMs` | string | Yes | Current timestamp in milliseconds (epoch) |
-| `organizationId` | string | Yes | Your parent organization ID |
-| `parameters.publicKey` | string | No | If omitted, removes the org-level allowlist. If set, removes the allowlist for that specific API key. |
-
-### Get IP allowlist
-
-Retrieves the current IP allowlist and rules for an organization or specific API key.
-
-```json Request body
-{
-  "organizationId": "<your-organization-id>",
-  "publicKey": "<optional-api-key-public-key>"
-}
-```
-
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `organizationId` | string | Yes | Your parent organization ID |
-| `publicKey` | string | No | If provided, returns the allowlist for that API key. If omitted, returns the org-level allowlist. |
-
-```json Response
-{
-  "allowlist": {
-    "organizationId": "<organization-id>",
-    "publicKey": "<api-key-public-key-or-null>",
-    "enabled": true,
-    "rules": [
-      {
-        "cidr": "10.0.0.0/20",
-        "label": "Office",
-        "createdAt": "1717000000000"
-      },
-      {
-        "cidr": "192.168.1.0/24",
-        "label": "VPN",
-        "createdAt": "1717000000000"
-      }
-    ]
-  }
-}
-```
-
-<Note>
-  If the allowlist has been removed, `get_ip_allowlist` returns an `allowlist` object with an empty `rules` array.
-</Note>
-
-### Data types
-
-#### `IpAllowlistRule` (response)
-
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `cidr` | string | Yes | CIDR block |
-| `label` | string | No | Human-readable label (empty string if not set) |
-| `createdAt` | string | No | Creation timestamp as millisecond epoch string |
-
-#### `IpAllowlist` (response)
-
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `organizationId` | string | Yes | The organization this allowlist belongs to |
-| `publicKey` | string | No | The API key this applies to. `null` for org-level policies. |
-| `enabled` | boolean | No | Whether the allowlist is active. Only present for org-level policies. |
-| `rules` | `IpAllowlistRule[]` | Yes | Array of allowlist rules |
+Field details are in the [API reference](/api-reference/activities/create-ip-allowlists).
 
 ## Code examples
 
 <Tabs>
-  <Tab title="Set org-level allowlist">
+  <Tab title="Create parent allowlist">
     ```shell
-    curl -X POST https://api.turnkey.com/public/v1/submit/set_ip_allowlist \
+    curl -X POST https://api.turnkey.com/public/v1/submit/create_ip_allowlists \
       -H "Content-Type: application/json" \
       -H "X-Stamp: <your-stamp>" \
       -d '{
-        "type": "ACTIVITY_TYPE_SET_IP_ALLOWLIST",
+        "type": "ACTIVITY_TYPE_CREATE_IP_ALLOWLISTS",
         "timestampMs": "1717000000000",
         "organizationId": "<your-organization-id>",
         "parameters": {
-          "enabled": true,
-          "rules": [
-            { "cidr": "10.0.0.0/20", "label": "Office" },
-            { "cidr": "192.168.1.0/24", "label": "VPN" }
+          "allowlists": [
+            {
+              "allowlistType": "IP_ALLOWLIST_TYPE_ORGANIZATION",
+              "enforced": false,
+              "rules": [
+                { "cidr": "10.0.0.0/20", "label": "Office" },
+                { "cidr": "192.168.1.0/24", "label": "VPN" }
+              ]
+            }
           ]
         }
       }'
     ```
   </Tab>
-  <Tab title="Set API key-level allowlist">
+  <Tab title="Create API key allowlist">
     ```shell
-    curl -X POST https://api.turnkey.com/public/v1/submit/set_ip_allowlist \
+    curl -X POST https://api.turnkey.com/public/v1/submit/create_ip_allowlists \
       -H "Content-Type: application/json" \
       -H "X-Stamp: <your-stamp>" \
       -d '{
-        "type": "ACTIVITY_TYPE_SET_IP_ALLOWLIST",
+        "type": "ACTIVITY_TYPE_CREATE_IP_ALLOWLISTS",
         "timestampMs": "1717000000000",
         "organizationId": "<your-organization-id>",
         "parameters": {
-          "publicKey": "<api-key-public-key>",
-          "rules": [
-            { "cidr": "10.0.1.0/24", "label": "Production Server" }
+          "allowlists": [
+            {
+              "allowlistType": "IP_ALLOWLIST_TYPE_API_KEY",
+              "publicKey": "<api-key-public-key>",
+              "enforced": true,
+              "rules": [
+                { "cidr": "10.0.1.0/24", "label": "Production Server" }
+              ]
+            }
           ]
         }
       }'
     ```
   </Tab>
-  <Tab title="Get allowlist">
+  <Tab title="Add a CIDR">
     ```shell
-    curl -X POST https://api.turnkey.com/public/v1/query/get_ip_allowlist \
+    curl -X POST https://api.turnkey.com/public/v1/submit/update_ip_allowlist_rules \
       -H "Content-Type: application/json" \
       -H "X-Stamp: <your-stamp>" \
       -d '{
-        "organizationId": "<your-organization-id>"
-      }'
-    ```
-  </Tab>
-  <Tab title="Add a rule (fetch + resubmit)">
-    Since `set_ip_allowlist` always replaces all rules, adding a single rule requires fetching first, then resubmitting the full list.
-
-    ```shell
-    # 1. Get the current allowlist
-    curl -X POST https://api.turnkey.com/public/v1/query/get_ip_allowlist \
-      -H "Content-Type: application/json" \
-      -H "X-Stamp: <your-stamp>" \
-      -d '{
-        "organizationId": "<your-organization-id>"
-      }'
-    
-    # 2. Resubmit with existing rules + new rule appended
-    curl -X POST https://api.turnkey.com/public/v1/submit/set_ip_allowlist \
-      -H "Content-Type: application/json" \
-      -H "X-Stamp: <your-stamp>" \
-      -d '{
-        "type": "ACTIVITY_TYPE_SET_IP_ALLOWLIST",
+        "type": "ACTIVITY_TYPE_UPDATE_IP_ALLOWLIST_RULES",
         "timestampMs": "1717000000000",
         "organizationId": "<your-organization-id>",
         "parameters": {
-          "enabled": true,
-          "rules": [
-            { "cidr": "10.0.0.0/20", "label": "Office" },
-            { "cidr": "192.168.1.0/24", "label": "VPN" },
+          "allowlistId": "<allowlist-id>",
+          "addRules": [
             { "cidr": "203.0.113.0/24", "label": "New Rule" }
-          ]
+          ],
+          "removeRules": []
         }
       }'
     ```
   </Tab>
-  <Tab title="Remove allowlist">
+  <Tab title="Turn on enforcement">
     ```shell
-    curl -X POST https://api.turnkey.com/public/v1/submit/remove_ip_allowlist \
+    curl -X POST https://api.turnkey.com/public/v1/submit/set_ip_allowlist_enforcement \
       -H "Content-Type: application/json" \
       -H "X-Stamp: <your-stamp>" \
       -d '{
-        "type": "ACTIVITY_TYPE_REMOVE_IP_ALLOWLIST",
+        "type": "ACTIVITY_TYPE_SET_IP_ALLOWLIST_ENFORCEMENT",
         "timestampMs": "1717000000000",
         "organizationId": "<your-organization-id>",
-        "parameters": {}
+        "parameters": {
+          "allowlistId": "<allowlist-id>",
+          "enforced": true
+        }
+      }'
+    ```
+  </Tab>
+  <Tab title="Get one key allowlist">
+    ```shell
+    curl -X POST https://api.turnkey.com/public/v1/query/get_ip_allowlist \
+      -H "Content-Type: application/json" \
+      -H "X-Stamp: <your-stamp>" \
+      -d '{
+        "organizationId": "<your-organization-id>",
+        "allowlistType": "IP_ALLOWLIST_TYPE_API_KEY",
+        "publicKey": "<api-key-public-key>"
       }'
     ```
   </Tab>
