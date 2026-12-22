@@ -194,6 +194,14 @@ A control that does not apply to the activity, or that Turnkey cannot evaluate, 
   An ignored `EFFECT_DENY` policy does not deny. A policy such as `"effect": "EFFECT_DENY", "condition": "!limits['eth_daily'].within_limit"` stops denying whenever the control has no result. Prefer the `EFFECT_ALLOW` form above: when its control has no result, the policy does not allow, and the request is denied unless another policy allows it.
 </Warning>
 
+### Combining policies and usage controls
+
+A `chainAssetTransfer` control measures only the transfers Turnkey can parse from a transaction (see [Data sources](#data-sources)). For defense in depth, combine usage controls with transaction constraints and tiered approvals:
+
+- **Constrain the transaction alongside `limits[...]`:** Pair `within_limit` in an `EFFECT_ALLOW` policy with conditions that restrict what the transaction can do. On EVM chains, pin `eth.tx.chain_id` and allowlist `eth.tx.to` (blocking contract creation, legacy transactions without a chain ID, and unparsed contract calls). On Solana, pin `solana.tx.program_keys` and allowlist recipients and mints in `solana.tx.transfers` / `solana.tx.spl_transfers`, which rejects plain SPL `transfer` instructions without a mint and unresolved address lookup table accounts.
+- **Layer an `activityExecution` count control:** An `activityExecution` control does not depend on transfer parsing, so combining a `COUNT` control with a `chainAssetTransfer` control still bounds signing velocity even for chains or transaction formats whose transfers are not parsed.
+- **Use tiered approvals for complex transactions:** Keep automated, single-approver `EFFECT_ALLOW` policies scoped to parsed transfers within a usage control limit, and require a higher consensus (for example multiple approvers or a separate admin tag) on a fallback `EFFECT_ALLOW` policy for transactions that use address lookup tables, DeFi aggregators, or arbitrary smart contract calls.
+
 ## How usage is recorded
 
 Usage is recorded when an activity completes, including one that completes after approval by several users. An activity that ends in any other status, such as one that is denied or fails, records nothing. An activity signed by an external signer stays pending and records nothing yet.
