@@ -38,12 +38,12 @@ These personas can be composed for multi-agent systems. For example, a worker ag
 
 ## Example: autonomous trading agent
 
-An AI agent that analyzes market data and executes trades on a DEX needs scoped signing authority: it should only be able to call specific router functions on approved contracts, with spending limits and human oversight for large trades.
+An AI agent that analyzes market data and executes trades needs scoped signing authority: it should only be able to swap within its wallet and send funds to approved destinations, with spending limits and human oversight for large trades.
 
 | Need | How Turnkey solves it |
 | :--- | :--- |
 | Agent must never access the private key | Keys stay in the [secure enclave](/security/secure-enclaves); the agent authenticates via API key and receives signatures only |
-| Signing must be restricted to approved contracts | Policies target specific contract addresses and function selectors |
+| Signing must be restricted to approved actions | Policies allow [Swaps](/features/transaction-management/swap) and transfers to an allowlist of destinations |
 | Large trades need human approval | Consensus expressions require both the agent and a human approver for transactions above a threshold |
 | Must support multiple chains | One agent user with chain-specific policies (EVM, SVM, etc.) covering each network |
 | Must be revocable instantly | Delete the agent user to permanently and immediately revoke all access |
@@ -147,27 +147,29 @@ const agentUserId = userIds[0];
 
 With the agent user and wallet created, define policies that scope exactly what the agent can do. Turnkey is default-deny: without an ALLOW policy, the agent cannot sign anything.
 
-**Base signing policy** (scoped to the agent's wallet):
+**Transfers to approved destinations:**
 
 ```json
 {
-  "policyName": "Allow trading agent to sign on its wallet",
+  "policyName": "Allow trading agent to send to treasury",
   "effect": "EFFECT_ALLOW",
   "consensus": "approvers.any(user, user.id == '<AGENT_USER_ID>')",
-  "condition": "activity.type in ['ACTIVITY_TYPE_SIGN_TRANSACTION_V2', 'ACTIVITY_TYPE_ETH_SEND_TRANSACTION'] && wallet.id == '<AGENT_WALLET_ID>'"
+  "condition": "activity.type in ['ACTIVITY_TYPE_SIGN_TRANSACTION_V2', 'ACTIVITY_TYPE_ETH_SEND_TRANSACTION'] && wallet.id == '<AGENT_WALLET_ID>' && eth.tx.to == '<TREASURY_ADDRESS>'"
 }
 ```
 
-**Destination allowlist** (restrict to a specific DEX router):
+**Swaps** (output returns to the agent's wallet):
 
 ```json
 {
-  "policyName": "Restrict agent to Uniswap router",
+  "policyName": "Allow trading agent to swap on its wallet",
   "effect": "EFFECT_ALLOW",
   "consensus": "approvers.any(user, user.id == '<AGENT_USER_ID>')",
-  "condition": "activity.action == 'SIGN' && wallet.id == '<AGENT_WALLET_ID>' && eth.tx.to == '<UNISWAP_ROUTER_ADDRESS>' && eth.tx.chain_id == '1'"
+  "condition": "activity.kind == 'EXECUTE_SWAP' && wallet.id == '<AGENT_WALLET_ID>' && activity.params.destination_address == ''"
 }
 ```
+
+Requiring an empty `destination_address` blocks cross-protocol swaps, which are the only swaps that can send output to another address.
 
 **Spending cap** (limit per-transaction value):
 

@@ -92,6 +92,30 @@ A list is easier to read and maintain, and it is the recommended form for allowl
 length. `in` follows the same letter-case rules as `==`; see
 [Letter case in comparisons](#letter-case-in-comparisons). For size limits, see [Limits](#limits).
 
+### Using `all()` with empty lists
+
+<Warning>
+`all()` returns `true` for an empty list, including when `filter()` removes every item.
+For example, an approver with no tags satisfies this consensus expression:
+
+```
+approvers.any(user, user.tags.all(tag, tag == '<USER_TAG_ID>'))
+```
+</Warning>
+
+To exclude empty lists, check `count() >= 1` on the same list.
+This example requires at least one approver with the specified tag and no other tags.
+
+```
+approvers.any(user, user.tags.count() >= 1 && user.tags.all(tag, tag == '<USER_TAG_ID>'))
+```
+
+To require the specified tag and allow other tags, use `contains()`.
+
+```
+approvers.any(user, user.tags.contains('<USER_TAG_ID>'))
+```
+
 ## Keywords
 
 Keywords are reserved words that are dynamically interchanged for real values at evaluation time.
@@ -154,8 +178,10 @@ The language is strongly typed which makes policies easy to author and maintain.
 
 ### Letter case in comparisons
 
-String comparisons are exact unless the field is marked as case-insensitive. Fields that hold
-addresses are not all treated the same way:
+String comparisons are exact (i.e. case-sensitive) unless the field is documented as case-insensitive. This means that values that differ only in capitalization are unequal: `==` evaluates to `false`
+and `!=` evaluates to `true`. This also applies to the `in` operator.
+
+Fields that hold addresses are not all treated the same way, see the table below:
 
 | Field                                                                       | Comparison       | Write literals as                     |
 | --------------------------------------------------------------------------- | ---------------- | ------------------------------------- |
@@ -166,7 +192,7 @@ addresses are not all treated the same way:
 | `eth.eip_7702_authorization.address`                                        | Exact            | EIP-55 checksummed                    |
 | `eth.eip_712` `string` values                                               | Exact            | The exact value that is signed        |
 
-When a comparison is exact, a literal in a different case never matches. An `ALLOW` policy then
+When a comparison is exact (i.e. case-sensitive), a literal in a different case never matches. An `ALLOW` policy then
 does not allow the request, and a `DENY` policy does not deny it.
 
 ### Struct
@@ -713,8 +739,9 @@ These rules apply to policy conditions. [Session profile](/features/authenticati
 scopes do not use them: an evaluation error on either side of `&&` or `||` in a scope denies the
 request, so a scope that uses keywords from two chains, such as
 `eth.tx.value > 0 || solana.tx.transfers.count() > 0`, denies requests on both chains.
-[MFA policy](/features/authentication/mfa/overview#evaluation-order) conditions handle some errors
-differently too.
+[MFA policy](/features/authentication/mfa/overview#missing-data-skips-the-policy) conditions follow
+the rules in the table, and a skipped MFA policy does not require its factors. Unlike in other
+policies, an error in the condition itself, such as a type error, fails the request.
 
 ### Example: one policy for two activities
 
@@ -1187,8 +1214,8 @@ funds of the account. Write the `ALLOW` policy as an allowlist:
 
 The policy engine gives `address` in the EIP-55 checksummed (mixed-case) form, and the comparison is
 case-sensitive. Write each address in your policy in the checksummed form. An address in another
-case never matches, so an `ALLOW` policy does not allow the authorization and a `DENY` policy does not
-deny it.
+case does not match an equality or membership condition. See
+[Letter case in comparisons](#letter-case-in-comparisons) for the effects on `ALLOW` and `DENY` policies.
 
 Raw payload signing with other encodings can also sign an authorization. A
 `PAYLOAD_ENCODING_HEXADECIMAL` payload can be the authorization hash (`HASH_FUNCTION_NO_OP`) or the
@@ -1432,7 +1459,7 @@ compare them with strings:
 }
 ```
 
-- Reading a key the request does not carry is an evaluation error. An erroring `EFFECT_ALLOW` policy does not allow, and an erroring `EFFECT_DENY` policy does not deny, so a deny policy on `request_context` can be skipped by omitting the key. Prefer allow policies when gating on request context.
+- Reading a key that is not present in `secret.static_properties` or `request_context` is an evaluation error, including in a negative condition such as `secret.static_properties['tier'] != 'low'`. An erroring `EFFECT_ALLOW` policy does not allow, and an erroring `EFFECT_DENY` policy does not deny, so a deny policy on `request_context` can be skipped by omitting the key. Prefer allow policies when gating on either map. An erroring [MFA policy](/features/authentication/mfa/overview#missing-data-skips-the-policy) does not require its factors.
 - An export that repeats a key within one secret's request context is rejected before policy evaluation.
 
 See [Managed Secrets](/features/secrets#request-context) for how request context is set and signed, and the [key management solutions](/solutions/key-management/overview) for more policies.

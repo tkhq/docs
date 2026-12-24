@@ -24,6 +24,7 @@ Submit an [`ACTIVITY_TYPE_EARN_DEPOSIT`](/api-reference/activities/deposit-into-
 - the `signWith` wallet account to deposit from and sign with
 - the amount in `assets`, in raw onchain units of the underlying asset (e.g. `"1000000"` for 1 USDC at 6 decimals)
 - the CAIP-2 chain in `caip2`, and optionally `sponsor` for gas sponsorship
+- optionally `evmDataSuffix`, an ERC-8021 attribution suffix such as a [Base Builder Code](/solutions/cookbooks/base-builder-codes#earn-transactions), on EVM chains only
 
 See [Deposit into Earn vault](/api-reference/activities/deposit-into-earn-vault) in the API reference for the full request/response schema and cURL example. The activity result contains only a poll handle, `depositRequestId`.
 
@@ -32,6 +33,18 @@ See [Deposit into Earn vault](/api-reference/activities/deposit-into-earn-vault)
 With `sponsor: true`, network fees are covered through Turnkey’s Gas Station and the batch executes as an EIP-7702 sponsored transaction. The `signWith` wallet does not need a gas token.
 
 With `sponsor: false`, the `signWith` wallet pays gas itself, and the user initiating the deposit will need the relevant chain’s gas token.
+
+## Pin the nonce or blockhash
+
+By default Turnkey fetches the nonce or blockhash when it builds the transaction. To fix them in the signed request, pass any of these optional fields:
+
+| Field | Applies to | Description |
+| :-- | :-- | :-- |
+| `evmNonce` | Non-sponsored EVM deposits | The sender's account nonce, as a base-10 string. |
+| `gasStationNonce` | EVM deposits, sponsored or not | The gas station delegate nonce. Fetch it with [`get_nonces`](/api-reference/queries/get-nonces). |
+| `recentBlockhash` | Solana deposits, sponsored or not | The recent blockhash, base58-encoded. |
+
+A field sent to the wrong chain type, or `evmNonce` on a sponsored deposit, is rejected.
 
 ## Poll deposit status (required)
 

@@ -134,13 +134,19 @@ const sendTransactionStatusId = await client.ethSendTransaction({
 
 `handleSendTransaction` accepts the same `calls` array. With `@turnkey/sdk-server`, pass `calls` at the top level, as in the server example above.
 
-Every batch, sponsored or not, runs through an [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) delegation to Turnkey's [gas station delegate](https://github.com/tkhq/gas-station), because a plain wallet cannot run several calls in one transaction. Turnkey signs the delegation for you the first time a wallet batches on a chain. With `sponsor: false`, the wallet pays the gas, as it does for a single transaction. Tempo is the exception: it supports batches natively, so Tempo batches use no delegation and no `gasStationNonce`.
+Every batch, sponsored or not, runs through an [EIP-7702](https://eips.ethereum.org/EIPS/eip-7702) delegation to Turnkey's [gas station delegate](https://github.com/tkhq/gas-station), because a plain wallet cannot run several calls in one transaction. Turnkey signs the delegation for you the first time a wallet batches on a chain. With `sponsor: false`, the wallet pays the gas, as it does for a single transaction. Tempo is the exception: it supports batches natively, so Tempo batches use no delegation and no `gasStationNonce`. See [What batching delegates](#what-batching-delegates) before you batch from a wallet that is not already delegated.
 
 - **Sponsored batches:** calldata across all calls is capped at 64 KiB, and Turnkey sets the nonce and fees.
 - **Non-sponsored batches:** `gasLimit` is required, because later calls can depend on earlier ones and cannot be estimated one by one.
 - **Replay protection:** batches use a nonce on the gas station delegate, which Turnkey fetches if you omit `gasStationNonce`. To include it in the signed request, fetch it with [`get_nonces`](/api-reference/queries/get-nonces) and pass it as `gasStationNonce`.
 
 See [`atomic-batch-with-aave`](https://github.com/tkhq/sdk/tree/main/examples/defi/atomic-batch-with-aave) and [`with-scoped-deposit-session`](https://github.com/tkhq/sdk/tree/main/examples/access-control/with-scoped-deposit-session) for complete examples, and [Broadcast EVM transaction](/api-reference/activities/broadcast-evm-transaction) for every field.
+
+### What batching delegates
+
+A batch with `sponsor: false`, but multiple calls, will still delegate the wallet, even though Turnkey pays for nothing. If you only send single transactions without sponsorship, your wallets are never delegated; the first non-sponsored batch on a chain is what changes that.
+
+To remove the delegation, send the [undelegate activity](/api-reference/activities/undelegate-an-evm-account), which signs an authorization to the zero address.
 
 ## Send a Solana transaction
 

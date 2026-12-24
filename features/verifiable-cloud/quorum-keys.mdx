@@ -1,0 +1,113 @@
+---
+title: "Quorum keys"
+og:image: "https://docs.turnkey.com/images/tee-social-preview.png"
+description: "The three kinds of Quorum Key a TVC app can use, what the default Public Quorum Key does and does not protect, and how to choose."
+sidebarTitle: "Quorum keys"
+---
+
+Every TVC app has one [Quorum Key](/features/verifiable-cloud/overview#keys-signatures-and-verification). It is injected into each enclave at boot, it is the same across all of the app's enclaves and deployments, and your app can use it to sign, encrypt, or derive other keys.
+
+You choose the Quorum Key when you create the app, and it cannot be changed afterward. There are three options:
+
+- The [**Public Quorum Key**](#public-quorum-key), which the CLI uses by default. Its private key is not secret.
+- A [**Private Quorum Key created by Turnkey**](#created-by-turnkey), generated inside Turnkey's enclaves and split across Turnkey-hosted operators.
+- A [**Private Quorum Key you generate yourself**](#generated-by-you), created on your own machine and split across self-hosted operators.
+
+## Compare the options
+
+| | Public Quorum Key | Private, Turnkey-created | Private, self-generated |
+| :--- | :--- | :--- | :--- |
+| Private key is known to | Anyone. Treat it as public | No one. It exists whole only inside enclaves | The machine that generates it, until it is split |
+| Created with | Nothing. `tvc app init` fills it in | `tvc keys create-quorum-key` | `tvc keys generate-local-quorum-key` |
+| Share set | None for you to create or manage | [Turnkey-hosted operators](/features/verifiable-cloud/operator-keys#turnkey-hosted-keys), threshold of at least 2 | [Self-hosted operators](/features/verifiable-cloud/operator-keys#self-hosted-keys) (YubiKey or local key file), threshold of at least 2 |
+| Provisioned on each deployment | Automatically by Turnkey | By share set members, with `tvc deploy provision` | By share set members, with `tvc keys re-encrypt-local-share` and `tvc deploy post-share` |
+| Use it when | Your app never relies on the Quorum Key being secret | Your app uses the Quorum Key and you want Turnkey to hold the encrypted shares | Your app uses the Quorum Key and you want to hold the shares yourself |
+
+## Public Quorum Key
+
+The Public Quorum Key is a single, fixed key that is the same for every app that uses it. `tvc app init` writes it into the `quorumPublicKey` field of your app template, which is why the [quickstart](/features/verifiable-cloud/quickstart) works without any key setup. You don't create a share set for it, and Turnkey provisions it into your enclaves automatically on every deployment.
+
+Its private key is not secret. Anything that depends on the Quorum Key being secret is not protected.
+
+**What still holds with the Public Quorum Key**
+
+- **Boot Proofs.** The attestation document and the QOS manifest still prove which code is running. They do not depend on the Quorum Key.
+- **Manifest set approval.** An enclave still refuses to boot a manifest that lacks a threshold of manifest set signatures.
+- **App Proofs.** They are signed by the enclave's Ephemeral Key, which is generated at boot and never leaves the enclave.
+
+**What does not hold**
+
+- **Confidentiality of data encrypted to the Quorum Key.** Anyone can decrypt it.
+- **Signatures made with the Quorum Key.** Anyone can produce them, so they prove nothing about where a payload came from.
+- **Keys derived from the Quorum Key.** Anyone can derive the same keys. This includes an API credential or signing identity your app derives from it.
+- **A secret identity that persists across upgrades.** The key is the same across deployments, but it is not yours alone.
+
+<Warning>
+If your app encrypts to the Quorum Key, signs with it, or derives keys from it, use a Private Quorum Key. The Public Quorum Key is for the quickstart, for testing, and for apps that rely only on Boot Proofs and App Proofs.
+</Warning>
+
+## Private Quorum Keys
+
+A Private Quorum Key is never stored whole. It is split into shares with Shamir's Secret Sharing, each share is encrypted to one [share set](/features/verifiable-cloud/manifest-sets-and-share-sets#the-share-set-who-guards-the-quorum-key) member's key, and it is only reassembled inside an enclave that has proven it booted from an approved manifest.
+
+### Created by Turnkey
+
+Turnkey generates the key inside its enclaves and encrypts one share to each Turnkey-hosted operator you name. The private key and the plaintext shares are never returned to the CLI.
+
+```bash
+tvc keys create-quorum-key \
+  --threshold <N> \
+  --operator-ids "<OPERATOR_ID>,<OPERATOR_ID>,<OPERATOR_ID>"
+```
+
+Use the returned Quorum Public Key as `quorumPublicKey` in your app configuration, and set the share set to the same operators and threshold. The [worked example](/features/verifiable-cloud/manifest-sets-and-share-sets#worked-example) walks through the full setup, from creating the operators to provisioning the first deployment.
+
+### Generated by you
+
+You generate the key on your own machine. The CLI splits it and encrypts each share to a self-hosted operator's encryption key.
+
+```bash
+tvc keys init-local-quorum-key --output quorum_key.json
+tvc keys generate-local-quorum-key --config-file quorum_key.json
+```
+
+The first command writes a template. Fill in the number of shares, the threshold, and each operator's public key before running the second. The key exists whole on the generating machine until it has been split, so choose that machine with care. On each deployment, share set members re-encrypt their shares to the enclave on their own hardware. See [Operator keys](/features/verifiable-cloud/operator-keys#local-key-file) for the share lifecycle.
+
+## How the Quorum Key relates to sets and operators
+
+The Quorum Key, the manifest set, the share set, and where each operator's private key lives are four separate choices. Changing one does not change the others.
+
+- The **Quorum Key** is the app's long-lived key. This page covers which kind to use.
+- The [**manifest set**](/features/verifiable-cloud/manifest-sets-and-share-sets#the-manifest-set-who-approves-what-runs) approves what code runs. Every app has one, whichever Quorum Key it uses.
+- The [**share set**](/features/verifiable-cloud/manifest-sets-and-share-sets#the-share-set-who-guards-the-quorum-key) holds the shares of a Private Quorum Key. You only choose one when you use a Private Quorum Key.
+- [**Operator keys**](/features/verifiable-cloud/operator-keys) are how each member of a set signs and decrypts: on a YubiKey, in a local key file, or hosted by Turnkey.
+
+The defaults from `tvc app init` are built for getting started, not for production:
+
+| Choice | Options | Default from `tvc app init` |
+| :--- | :--- | :--- |
+| Quorum Key | Public, Turnkey-created, or self-generated | Public Quorum Key |
+| Manifest set | Any mix of operator kinds, any threshold up to the member count | One operator with a threshold of 1: your local key file from `tvc login` |
+| Share set | All Turnkey-hosted or all self-hosted operators, threshold of at least 2 | None to manage. Only a Private Quorum Key needs one |
+
+A secure production app changes at least the manifest set default, so that no single operator can ship code. Whether it also needs a Private Quorum Key depends on whether the app uses the Quorum Key, as described [above](#public-quorum-key).
+
+## Moving to a Private Quorum Key
+
+An app's Quorum Key is fixed when the app is created. To move from the Public Quorum Key to a Private Quorum Key, create a new app:
+
+1. Create the Private Quorum Key and its share set, following one of the two paths above.
+2. Create a new app with the new `quorumPublicKey` and share set, and deploy your image to it.
+3. Re-encrypt any data that was encrypted to the old key, and replace any keys or credentials your app derived from it.
+4. Point your clients at the new app. A new app has a new ID and a new hostname.
+
+## Quorum Keys and debug mode
+
+[Debug mode](/features/verifiable-cloud/debug-mode) is a separate concern. Enabling it on an app makes that app's Quorum Key insecure, whichever kind of key it is, because a debug-mode enclave can be inspected. An app that uses the Public Quorum Key with debug mode off still runs verifiable code. An app with debug mode on does not.
+
+## See also
+
+- [Manifest sets and share sets](/features/verifiable-cloud/manifest-sets-and-share-sets) for what each set authorizes and how to choose members and thresholds
+- [Operator keys](/features/verifiable-cloud/operator-keys) for where each operator's private key lives and who controls it
+- [Proofs and verification](/features/verifiable-cloud/proofs-and-verification) for what Boot Proofs and App Proofs prove
+- [Quickstart](/features/verifiable-cloud/quickstart) for a first deployment with the defaults
