@@ -16,9 +16,8 @@ This page is written for TVC builders who want to design and verify their own Ap
 
 A Boot Proof is a bundle of artifacts that a verifier can use to establish what code an enclave is running. It contains:
 
-- The **[AWS Nitro attestation document](https://docs.aws.amazon.com/enclaves/latest/user/verify-root.html#the-attestation-document)** (DER-encoded COSE Sign1), which contains PCR measurements, the AWS certificate chain, the enclave's Ephemeral public key (in the `public_key` field), and arbitrary `user_data`.
-- The **QOS manifest** and **manifest envelope**, which describe the application binary and arguments, the operator quorum, the quorum public key, and other deployment configuration. The AWS attestation document's `user_data` is set by QOS to the digest of this manifest, which is what binds the two together.
-- Operator **approvals** of the manifest.
+- The **[AWS Nitro attestation document](https://docs.aws.amazon.com/enclaves/latest/user/verify-root.html#the-attestation-document)** (CBOR-encoded COSE Sign1), which contains PCR measurements, the AWS certificate chain, the enclave's Ephemeral public key (in the `public_key` field), and arbitrary `user_data`.
+- The **QOS manifest** and **manifest envelope**. The manifest describes the application binary and arguments, the operator quorum, the quorum public key, and other deployment configuration. The manifest envelope wraps the manifest together with the operator approvals of it, from the Manifest Set and the Share Set. The AWS attestation document's `user_data` is set by QOS to the digest of this manifest, which is what binds the two together.
 
 AWS PKI is the root of the cryptographic trust chain. A verifier checks that the attestation document and its certificate chain validate back to the AWS root certificate, then checks the Turnkey-specific fields and manifest binding. AWS documents the attestation document validation step in its [root of trust verification](https://docs.aws.amazon.com/enclaves/latest/user/verify-root.html) documentation.
 
@@ -73,7 +72,7 @@ Because that Ephemeral Key only exists inside that specific enclave running that
 To verify a response that comes with an App Proof, a verifier needs both the App Proof and the linked Boot Proof. For Turnkey's App Proof envelope, the open-source verifiers follow this order:
 
 1. **Verify the App Proof signature.** Check the signature scheme, extract the P-256 signing key from the App Proof public key, hash the JSON `proofPayload` with SHA-256, and verify the ECDSA signature.
-2. **Verify the Boot Proof.** Parse and verify the AWS Nitro attestation document, including the AWS Nitro certificate chain. Then hash the QOS manifest and confirm it matches the attestation document's `user_data` field.
+2. **Verify the Boot Proof.** Parse and verify the AWS Nitro attestation document, including the AWS Nitro certificate chain. Validate the chain as of the Boot Proof's creation time (`createdAt`), not the current time: the attestation certificate expires after about 3 hours, so a check against the current time fails for any enclave that has been running longer. Then hash the QOS manifest and confirm it matches the attestation document's `user_data` field.
 3. **Verify that the Ephemeral public keys match.** The App Proof `publicKey`, the Boot Proof `ephemeralPublicKeyHex`, and the attestation document `public_key` must all be the same key.
 4. **Interpret the verified payload.** Once the proof pair verifies, parse the typed payload and evaluate the claim it makes. For Turnkey's `addressDerivationProof`, for example, the payload commits to a specific organization, wallet, derivation path, and address. For your own TVC application, this is where your verifier applies your application-specific schema and semantics.
 5. **Check code identity for full independent verification.** To independently establish the exact code that produced the result, inspect the QOS manifest and verify the application binary digest and PCR values against the known-good values you trust, such as values published in [`tkhq/core-enclaves`](https://github.com/tkhq/core-enclaves).
@@ -90,7 +89,7 @@ Turnkey exposes public endpoints for this:
 
 - [`get_boot_proof`](https://docs.turnkey.com/api-reference/queries/get-a-specific-boot-proof) — fetch the Boot Proof for a specific Ephemeral public key. This is what a verifier will use after extracting the Ephemeral key from an App Proof.
 - [`get_latest_boot_proof`](https://docs.turnkey.com/api-reference/queries/get-the-latest-boot-proof-for-an-app) — fetch the most recent Boot Proof for a given enclave application name. Useful for sanity-checking what's currently deployed.
-- [`list_app_proofs_for_an_activity`](https://docs.turnkey.com/api-reference/queries/list-app-proofs-for-an-activity) — fetch Turnkey App Proofs associated with an activity.
+- [`list_app_proofs`](https://docs.turnkey.com/api-reference/queries/list-app-proofs-for-an-activity) — fetch Turnkey App Proofs associated with an activity.
 
 Open-source tooling is available in:
 
@@ -102,7 +101,7 @@ Open-source tooling is available in:
 
 The fastest way to see the full producer-and-verifier flow is to read a working app. The [`tkhq/tvc-examples`](https://github.com/tkhq/tvc-examples) repository has end-to-end examples, and the [`tkhq/tvc-template`](https://github.com/tkhq/tvc-template) starter includes a minimal proof route:
 
-- **Minimal producer (Rust).** The template's [`/random_app_proof`](https://github.com/tkhq/tvc-template/blob/main/crates/helloworld/src/handlers/keys.rs) route signs a payload with the enclave Ephemeral Key and returns the standard `{ scheme, publicKey, proofPayload, signature }` envelope. It's the smallest thing that produces a valid App Proof, and a good place to start.
+- **Minimal producer (Rust).** The template's [`/random_app_proof`](https://github.com/tkhq/tvc-template/blob/main/crates/helloworld/src/handlers/keys.rs) route signs a payload with the enclave Ephemeral Key and returns `{ payload, proof: { public_key, payload, signature } }`. The inner `proof.payload` is the exact serialized string that was signed, so a client can verify the signature without re-serializing it. This is the template's own shape, not Turnkey's standard envelope: it has no `scheme` field and uses different field names. It's the smallest thing that produces a valid App Proof, and a good place to start.
 - **Custom proof type (Rust).** [`tvc-cosign`](https://github.com/tkhq/tvc-examples/tree/main/tvc-cosign) defines its own `APP_PROOF_TYPE_COSIGN_DECISION` payload committing to the wallet, transaction, classification, and the key that stamped the request. Its [`src/proof.rs`](https://github.com/tkhq/tvc-examples/blob/main/tvc-cosign/src/proof.rs) shows how to design a typed payload and sign it with the Ephemeral Key.
 - **Producer plus client-side verifier (Go + TypeScript).** [`tvc-chainalysis`](https://github.com/tkhq/tvc-examples/tree/main/tvc-chainalysis) produces a `sanctionsCheckProof` App Proof from a Go enclave app ([`apps/tvc-app/proof.go`](https://github.com/tkhq/tvc-examples/blob/main/tvc-chainalysis/apps/tvc-app/proof.go)) and verifies it in the browser ([`apps/web/components/ProofBadge.tsx`](https://github.com/tkhq/tvc-examples/blob/main/tvc-chainalysis/apps/web/components/ProofBadge.tsx)): it checks the App Proof signature with WebCrypto and confirms the App Proof public key matches the Ephemeral Key in the fetched Boot Proof. This is the [verification flow](#verification-flow) above, in code.
 
