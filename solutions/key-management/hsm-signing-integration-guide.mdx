@@ -1,0 +1,638 @@
+---
+title: "HSM Signing Integration Guide"
+sidebarTitle: "HSM Signing: Integration Guide"
+description: "Deploy and configure the External Signer Daemon against your HSM, and understand the protocol it follows with Turnkey."
+---
+
+<Note>
+  HSM Signing must be enabled for your organization before any of the steps below will work. [Contact us](https://www.turnkey.com/contact-us) to get onboarded.
+</Note>
+
+This guide is for the team that deploys and operates the External Signer Daemon. It covers what your HSM needs, how to configure and run the Daemon, how to create and use HSM-backed keys through the Turnkey API, and the [security model and protocol](#security-and-protocol) between the Daemon and Turnkey.
+
+For what HSM Signing is and when to use it, start with the [HSM Signing overview](/solutions/key-management/hsm-signing).
+
+## What you will set up
+
+| Component | Where it lives | What it is |
+| --- | --- | --- |
+| **Wrapping key** | Inside your HSM | An AES-256 key that never leaves the HSM. It encrypts (wraps) every signing key the HSM generates. |
+| **Daemon signing key** | A secret in your environment | A P-256 key pair that identifies your Daemon to Turnkey. The Daemon uses it to authenticate its API requests and to sign everything it returns. |
+| **External signer** | Your Turnkey organization | The registration of the Daemon signing key's public half. Turnkey only hands tasks to, and accepts results from, a registered external signer. |
+| **External Signer Daemon** | A host or cluster you operate | The `hsm-daemon` container. It polls Turnkey for tasks, verifies them, executes them on your HSM over PKCS#11, and posts signed results back. |
+
+Signing keys themselves are not stored on the HSM. The HSM generates each key, wraps it under the wrapping key, and returns the encrypted blob. Turnkey stores that blob and sends it back with each signing task, and the HSM unwraps it for the duration of one signature.
+
+## Prerequisites
+
+**Turnkey**
+
+- An organization with HSM Signing enabled.
+- A user or API key that can submit the `CreateExternalSigner`, `CreatePrivateKeys`, and signing activities.
+
+**HSM**
+
+A PKCS#11 HSM partition (token) that supports all of the following:
+
+| Capability | Used for |
+| --- | --- |
+| AES-256 key generation with a `CKA_UNWRAP_TEMPLATE` | The wrapping key |
+| An AES key wrap mechanism that can wrap and unwrap EC private keys, with no mechanism parameters | Wrapping generated keys and unwrapping them to sign |
+| Wrapping private keys out of the partition | Key creation. Some HSMs disable this by default. |
+| `CKM_EC_KEY_PAIR_GEN` on secp256k1, and `CKM_ECDSA` | secp256k1 keys (Ethereum and other EVM chains) |
+| `CKM_EC_EDWARDS_KEY_PAIR_GEN` and `CKM_EDDSA` (PKCS#11 v3.0) | Ed25519 keys (Solana) |
+
+You also need your HSM vendor's PKCS#11 client library for `linux/amd64`, with its configuration and any client certificates.
+
+<Accordion title="Notes for Thales Luna">
+  - On Luna Cloud HSM (DPoD), create the service from the **Luna Cloud HSM with Key Export** tile. The mode is fixed when the service is created, and a partition in cloning mode cannot wrap private keys out.
+  - Partition policy `Allow private key wrapping` must be on. Turn it on before you create any keys: changing it destroys existing objects.
+  - Thales restricts Key Export services: private keys cannot be cloned, and the partition cannot be part of an HA group. See the [Thales Key Export guide](https://thalesdocs.com/dpod/services/luna_cloud_hsm/service/guides/key_export/index.html).
+  - FIPS mode blocks secp256k1 key generation and `CKM_ECDSA`, so the partition must not be in FIPS mode on firmware 7.8.9 or later
+  - The wrap mechanism is Luna's `CKM_AES_KWP`, `0x80000171`.
+  - PKCS#11 `CKU_USER` maps to the Crypto Officer role, so the Daemon's PIN is the Crypto Officer password.
+</Accordion>
+
+**Daemon host**
+
+- A `linux/amd64` container runtime. The Daemon image contains no PKCS#11 module, so you mount your vendor's client at runtime. The image is based on Debian 12, so the vendor library must run against its glibc.
+- Outbound HTTPS to `api.turnkey.com` on port 443. The Daemon accepts no inbound connections.
+- A network path to your HSM, as your vendor's client requires.
+- A synchronized clock (NTP). Turnkey and the Daemon both reject messages whose timestamps are too far from their own clock.
+
+## Step 1: Create the wrapping key
+
+Your HSM administrator creates the wrapping key once, with your vendor's tooling. The Daemon never creates, modifies, or deletes it.
+
+The Daemon looks the key up by its `CKA_ID` and checks its attributes before every key creation and every signature. If any check fails, the task fails and nothing is wrapped or signed.
+
+<Steps>
+  <Step title="Choose a wrapping key ID">
+    Pick a plain ASCII string with no spaces or symbols, for example `turnkey-wrapping-key-1`. You set it as the key's `CKA_ID`, and later pass the same string to Turnkey as `externalSignerWrappingKeyId` during key creation requests. The Daemon matches the two byte for byte.
+
+    The ID must be unique on the token: exactly one token-resident secret key may carry it.
+  </Step>
+  <Step title="Generate the key inside the HSM">
+    Generate an AES-256 key with these attributes. The key must be generated on the HSM, not imported.
+
+    | Attribute | Value | Why |
+    | --- | --- | --- |
+    | `CKA_CLASS` | `CKO_SECRET_KEY` | |
+    | `CKA_KEY_TYPE` | `CKK_AES` | |
+    | `CKA_VALUE_LEN` | `32` | AES-256. Shorter keys are rejected. |
+    | `CKA_TOKEN` | `true` | Persistent on the token |
+    | `CKA_ID` | Your wrapping key ID | How the Daemon finds the key |
+    | `CKA_PRIVATE` | `true` | Usable only after login |
+    | `CKA_SENSITIVE` | `true` | The key value can never be read |
+    | `CKA_EXTRACTABLE` | `false` | The wrapping key itself can never leave the HSM |
+    | `CKA_WRAP` | `true` | Wraps generated signing keys |
+    | `CKA_UNWRAP` | `true` | Unwraps a signing key to sign |
+    | `CKA_ENCRYPT` | `false` | Prevents forging wrapped blobs with raw encryption |
+    | `CKA_DECRYPT` | `false` | Prevents decrypting a wrapped blob to plaintext |
+    | `CKA_UNWRAP_TEMPLATE` | See the next step | Forces every unwrapped key to be non-extractable |
+    | `CKA_MODIFIABLE` | `false` (recommended) | The attributes above cannot be changed later |
+
+    Because the key is generated on the HSM with these values, the HSM sets `CKA_LOCAL`, `CKA_ALWAYS_SENSITIVE`, and `CKA_NEVER_EXTRACTABLE` to `true`. The Daemon requires all three.
+  </Step>
+  <Step title="Set the unwrap template">
+    Set `CKA_UNWRAP_TEMPLATE` on the wrapping key to these five entries:
+
+    | Attribute | Value |
+    | --- | --- |
+    | `CKA_CLASS` | `CKO_PRIVATE_KEY` |
+    | `CKA_TOKEN` | `false` |
+    | `CKA_SENSITIVE` | `true` |
+    | `CKA_EXTRACTABLE` | `false` |
+    | `CKA_SIGN` | `true` |
+
+    You may add stricter entries. Do not add `CKA_KEY_TYPE` if secp256k1 and Ed25519 keys will share this wrapping key.
+  </Step>
+  <Step title="Read the attributes back">
+    Read every attribute back with your vendor's tooling and confirm the values, including each entry of the unwrap template.
+  </Step>
+</Steps>
+
+<Warning>
+  The unwrap template is what keeps your signing keys inside the HSM. Without it, anyone who holds the HSM user PIN and a wrapped key could unwrap that key as extractable and read it in plaintext. The Daemon refuses a wrapping key whose template is missing or empty, but it does not check the template's entries or values, so verifying the five entries is your responsibility. The HSM enforces them on every unwrap.
+</Warning>
+
+## Step 2: Generate the Daemon signing key
+
+The Daemon signing key is a P-256 key pair in the same format as a Turnkey API key: a hex-encoded private key and a hex-encoded compressed public key (66 characters, starting with `02` or `03`).
+
+<Tabs>
+  <Tab title="Turnkey CLI">
+    ```bash
+    turnkey generate api-key --organization $ORGANIZATION_ID --key-name hsm-daemon
+    ```
+
+    The command prints the `publicKey` and the paths of the key files, the default path is `~/.config/turnkey/keys`. The private key file holds the hex-encoded private key followed by `:p256`. Give the Daemon only the hex part, without the `:p256` suffix.
+  </Tab>
+  <Tab title="OpenSSL">
+    ```bash
+    openssl ecparam -name prime256v1 -genkey -noout -out hsm-daemon-key.pem
+
+    # Private key (64 hex characters): the value of HSM_DAEMON_SIGNING_KEY_PRIVATE
+    openssl ec -in hsm-daemon-key.pem -outform DER 2>/dev/null | xxd -p -c 256 | cut -c 15-78
+
+    # Public key (66 hex characters): the key you register with Turnkey
+    openssl ec -in hsm-daemon-key.pem -pubout -conv_form compressed -outform DER 2>/dev/null | tail -c 33 | xxd -p -c 33
+    ```
+  </Tab>
+</Tabs>
+
+Store the private key in your secrets manager and keep a backup. Do not add the public key to a Turnkey user as an API key: it is registered as an external signer in the next step.
+
+<Warning>
+  Every HSM-backed key is bound to the Daemon signing key that created it. If you lose this key, the keys created under it can no longer be used through Turnkey, even though your HSM can still unwrap them.
+</Warning>
+
+## Step 3: Register the external signer
+
+Register the Daemon signing key's public key with your organization. Use the lowercase hex form: Turnkey stores the key in lowercase, and later requests must name it exactly as stored.
+
+<Tabs>
+  <Tab title="Dashboard">
+    Open **External Signers** in the Turnkey Dashboard, select **Add external signer**, and enter a name and the hex-encoded public key.
+  </Tab>
+  <Tab title="API">
+    Submit a [Create external signer](/api-reference/activities/create-external-signer) activity:
+
+    ```json
+    {
+      "type": "ACTIVITY_TYPE_CREATE_EXTERNAL_SIGNER_V1",
+      "timestampMs": "<current time in milliseconds>",
+      "organizationId": "<your organization ID>",
+      "parameters": {
+        "name": "primary-hsm",
+        "publicKey": "<Daemon signing public key, lowercase hex>"
+      }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+- A public key can be registered with one organization at a time.
+- An external signer is shared across its organization family. A signer registered by a parent organization or by any of its sub-organizations can be used by the parent and by every sub-organization of the parent. To create segregation, consider creating a new parent organization.
+- The Daemon polls on behalf of the organization that registered the signer. That organization's ID is the Daemon's `ORGANIZATION_ID`, even when the keys belong to sub-organizations.
+
+## Step 4: Deploy the Daemon
+
+Turnkey provides access to the `hsm-daemon` container image during onboarding. The image is `linux/amd64`, has no shell, and ships the Daemon binary without any PKCS#11 module. You supply the module and all configuration at runtime.
+
+### Configuration
+
+The Daemon reads its configuration from environment variables. If a file named `.env` exists in its working directory, the Daemon loads it first.
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `PKCS11_MODULE_PATH` | Yes | | Path inside the container to your vendor's PKCS#11 shared object. |
+| `HSM_TOKEN_SERIAL` | Yes | | Serial number of the token (partition) to use. The Daemon selects the slot by serial, not by label. |
+| `HSM_PIN` | Yes | | PIN of the PKCS#11 `CKU_USER` role. |
+| `HSM_WRAP_MECHANISM` | Yes | | Numeric ID of the AES key wrap mechanism; hexadecimal is accepted. For example `0x80000171` (`CKM_AES_KWP` on Thales Luna) or `0x210A` (`CKM_AES_KEY_WRAP_PAD`). |
+| `ORGANIZATION_ID` | Yes | | ID of the organization that registered the external signer. |
+| `HSM_DAEMON_SIGNING_KEY_PRIVATE` | Yes | | Hex-encoded private half of the Daemon signing key. |
+| `TURNKEY_PUBLIC_BASE_URL` | No | `https://api.turnkey.com` | Turnkey API base URL. |
+| `TURNKEY_ENVIRONMENT` | No | `prod` | Selects which pinned Turnkey enclave key tasks are verified against. Leave it unset. |
+| `POLL_INTERVAL` | No | `100ms` | Wait between polls that return no tasks. After a poll that returns tasks, the Daemon polls again immediately. |
+| `POLL_MAX_BACKOFF` | No | `30s` | Upper bound on the exponential backoff after a failed poll. |
+| `MAX_TASKS_PER_POLL` | No | `10` | Tasks to fetch per poll, from 1 to 10. |
+| `REQUEST_TIMEOUT` | No | `10s` | HTTP timeout for each Turnkey API request. |
+| `HSM_MAX_SESSIONS` | No | `1` | Upper bound on open PKCS#11 sessions. The Daemon processes tasks one at a time, so a higher value has no effect today. |
+
+Your vendor's PKCS#11 client is loaded into the Daemon process and reads the same environment, so set any variables the client needs alongside the Daemon's, such as `ChrystokiConfigurationPath` for Thales Luna. If the vendor configuration uses relative paths, set the container's working directory accordingly. To reach Turnkey through an egress proxy, set the standard `HTTPS_PROXY` variable.
+
+<Warning>
+  `HSM_WRAP_MECHANISM` is fixed for the life of your keys. Keys wrapped with one mechanism cannot be unwrapped with another, so changing it makes every existing key unusable.
+</Warning>
+
+### Run the container
+
+<Tabs>
+  <Tab title="Docker">
+    ```bash
+    docker run --detach \
+      --name hsm-daemon \
+      --platform linux/amd64 \
+      --restart unless-stopped \
+      --stop-timeout 30 \
+      --env-file ./hsm-daemon.env \
+      --volume /opt/hsm-client:/hsm \
+      --workdir /hsm \
+      <hsm-daemon image>
+    ```
+
+    `/opt/hsm-client` holds your vendor's PKCS#11 client. Mount it read-only if the client allows it. Some clients write lock files next to their configuration and need the mount to be writable.
+
+    Example `hsm-daemon.env` for Thales Luna:
+
+    ```bash
+    PKCS11_MODULE_PATH=/hsm/libs/64/libCryptoki2.so
+    HSM_TOKEN_SERIAL=<token serial>
+    HSM_PIN=<CKU_USER PIN>
+    HSM_WRAP_MECHANISM=0x80000171
+    ORGANIZATION_ID=<your organization ID>
+    HSM_DAEMON_SIGNING_KEY_PRIVATE=<hex-encoded private key>
+
+    # Read by the vendor client, not by the Daemon
+    ChrystokiConfigurationPath=/hsm
+    ```
+  </Tab>
+  <Tab title="Kubernetes">
+    ```yaml
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: hsm-daemon
+    spec:
+      replicas: 1
+      selector:
+        matchLabels:
+          app: hsm-daemon
+      template:
+        metadata:
+          labels:
+            app: hsm-daemon
+        spec:
+          terminationGracePeriodSeconds: 30
+          containers:
+            - name: hsm-daemon
+              image: <hsm-daemon image>
+              workingDir: /hsm
+              env:
+                - name: PKCS11_MODULE_PATH
+                  value: /hsm/libs/64/libCryptoki2.so
+                - name: HSM_TOKEN_SERIAL
+                  value: "<token serial>"
+                - name: HSM_WRAP_MECHANISM
+                  value: "0x80000171"
+                - name: ORGANIZATION_ID
+                  value: "<your organization ID>"
+                - name: HSM_PIN
+                  valueFrom:
+                    secretKeyRef:
+                      name: hsm-daemon
+                      key: hsm-pin
+                - name: HSM_DAEMON_SIGNING_KEY_PRIVATE
+                  valueFrom:
+                    secretKeyRef:
+                      name: hsm-daemon
+                      key: signing-key-private
+              volumeMounts:
+                - name: hsm-client
+                  mountPath: /hsm
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+                runAsNonRoot: true
+                runAsUser: 65532
+              resources:
+                requests:
+                  memory: 64Mi
+          volumes:
+            # Your vendor's PKCS#11 client, its configuration, and certificates.
+            # Provide it however suits your cluster, for example a volume or an
+            # init container that copies it from an image you build.
+            - name: hsm-client
+              persistentVolumeClaim:
+                claimName: hsm-client
+    ```
+
+    The Daemon exposes no ports, so the Deployment needs no Service and no probes. Restrict the Pod's egress to Turnkey's API and your HSM.
+  </Tab>
+</Tabs>
+
+### Confirm the Daemon is running
+
+The Daemon writes JSON logs to standard error. A healthy start logs, in order:
+
+1. `opened HSM session`: the PKCS#11 module loaded, the token was found, and the PIN was accepted.
+2. `configured HSM wrap mechanism` and `configured Turnkey environment`.
+3. `starting hsm-daemon` and `poller started`.
+
+A configuration or HSM login error makes the Daemon exit immediately with `daemon exited with error`. An error reaching or authenticating to Turnkey is logged as `poll cycle failed` and retried with backoff.
+
+Two things are not checked at startup: the wrapping key, which is looked up when the first task arrives, and the registration of the external signer, which Turnkey checks on every poll. Run the test in the next step before relying on a new deployment.
+
+<Warning>
+  A running Daemon claims and executes tasks immediately. Point it only at an organization and an HSM partition you intend it to serve.
+</Warning>
+
+## Step 5: Create keys and sign
+
+HSM-backed keys are Turnkey [private keys](/api-reference/activities/create-private-keys). You create and use them with the same activities as any other private key, and add the external signer's public key to each request. Every request that uses an HSM-backed key must include `externalSignerPubkey`. Requests without it are handled by Turnkey's own signer as usual.
+
+### Create a key
+
+Submit a [Create private keys](/api-reference/activities/create-private-keys) activity with `externalSignerPubkey` and `externalSignerWrappingKeyId`:
+
+```json
+{
+  "type": "ACTIVITY_TYPE_CREATE_PRIVATE_KEYS_V2",
+  "timestampMs": "<current time in milliseconds>",
+  "organizationId": "<your organization ID>",
+  "parameters": {
+    "privateKeys": [
+      {
+        "privateKeyName": "treasury-eth-1",
+        "curve": "CURVE_SECP256K1",
+        "addressFormats": ["ADDRESS_FORMAT_ETHEREUM"],
+        "privateKeyTags": []
+      }
+    ],
+    "externalSignerPubkey": "<Daemon signing public key, lowercase hex>",
+    "externalSignerWrappingKeyId": "<wrapping key ID from step 1>"
+  }
+}
+```
+
+The activity stays pending while the Daemon picks up the task, has the HSM generate and wrap the key, and posts the result. It then completes with the new private key ID and addresses. Wait for the result the way you would for any pending activity: poll [Get activity](/api-reference/queries/get-activity) or subscribe to [webhooks](/features/webhooks/overview).
+
+| Curve | Address formats |
+| --- | --- |
+| `CURVE_SECP256K1` | `ADDRESS_FORMAT_ETHEREUM`, `ADDRESS_FORMAT_COMPRESSED`, `ADDRESS_FORMAT_UNCOMPRESSED` |
+| `CURVE_ED25519` | `ADDRESS_FORMAT_SOLANA`, `ADDRESS_FORMAT_COMPRESSED` |
+
+Private key tags are not supported for HSM-backed keys: leave `privateKeyTags` empty.
+
+### Sign
+
+Add `externalSignerPubkey` to a signing request, and set `signWith` to the private key ID or one of the key's addresses:
+
+```json
+{
+  "type": "ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2",
+  "timestampMs": "<current time in milliseconds>",
+  "organizationId": "<your organization ID>",
+  "parameters": {
+    "signWith": "<private key ID or address>",
+    "payload": "<hex-encoded payload>",
+    "encoding": "PAYLOAD_ENCODING_HEXADECIMAL",
+    "hashFunction": "HASH_FUNCTION_SHA256",
+    "externalSignerPubkey": "<Daemon signing public key, lowercase hex>"
+  }
+}
+```
+
+| Activity | Notes |
+| --- | --- |
+| [Sign raw payload](/api-reference/activities/sign-raw-payload) | Encodings `PAYLOAD_ENCODING_HEXADECIMAL` and `PAYLOAD_ENCODING_TEXT_UTF8`. |
+| [Sign raw payloads](/api-reference/activities/sign-raw-payloads) | One signature per payload, all with the same key. |
+| [Sign transaction](/api-reference/activities/sign-transaction) | `TRANSACTION_TYPE_ETHEREUM` and `TRANSACTION_TYPE_SOLANA`. |
+| [Broadcast EVM transaction](/api-reference/activities/broadcast-evm-transaction) | Single-call transactions. Sponsored and batch transactions are not supported. |
+| [Broadcast SVM transaction](/api-reference/activities/broadcast-svm-transaction) | Sponsored transactions are not supported. |
+
+For transaction activities, the Daemon returns only the signature. Turnkey combines it with the transaction it approved and, for the broadcast activities, submits the signed transaction to the network.
+
+Hash function rules for raw payloads:
+
+- **secp256k1** accepts `HASH_FUNCTION_SHA256`, `HASH_FUNCTION_KECCAK256`, or `HASH_FUNCTION_NO_OP`. With `NO_OP` the payload must be exactly 32 bytes and is signed as the digest. The Daemon hashes the payload, and the HSM only ever receives the 32-byte digest.
+- **Ed25519** requires `HASH_FUNCTION_NOT_APPLICABLE` and a non-empty payload. The HSM signs the whole message.
+
+Your [policies](/features/policies/overview) apply to these activities exactly as they do to keys held by Turnkey. A request that policy denies, or that is still waiting for approvals, never becomes a task. Policies on key creation, raw payload signing, and transaction signing can also match on the signer with `activity.params.external_signer_pubkey`.
+
+## Step 6: Back up the wrapped keys
+
+A completed `CreatePrivateKeys` activity returns the wrapped keys alongside the usual result, so that you can keep your own copy:
+
+```json
+{
+  "createPrivateKeysResultV2": {
+    "privateKeys": [
+      {
+        "privateKeyId": "<private key ID>",
+        "addresses": [
+          { "format": "ADDRESS_FORMAT_ETHEREUM", "address": "0x..." }
+        ]
+      }
+    ],
+    "externalSignerEncryptedPrivateKeys": [
+      {
+        "privateKeyId": "<private key ID>",
+        "wrappingKeyId": "<wrapping key ID>",
+        "wrappedPrivateKey": "<hex-encoded wrapped key>",
+        "signedKeyRecord": {
+          "scheme": "SIGNATURE_SCHEME_TK_SIGNED_BLOB_P256",
+          "publicKey": "<Daemon signing public key>",
+          "message": "<hex-encoded key record>",
+          "signature": "<hex-encoded DER signature>"
+        }
+      }
+    ]
+  }
+}
+```
+
+Store each `signedKeyRecord` in your own environment. It is the Daemon's signed description of the key: the organization, private key ID, curve, public key, addresses, wrapping key ID, and wrapped private key. Before you trust the plain `wrappingKeyId` and `wrappedPrivateKey` fields, verify the record's signature with your Daemon signing public key, as described in [Signature formats](#signature-formats).
+
+A complete backup of your signing capability is:
+
+- the wrapping key, backed up or replicated with your HSM vendor's tooling;
+- the Daemon signing key;
+- the signed key record of every key;
+- the value of `HSM_WRAP_MECHANISM`.
+
+<Warning>
+  The wrapped keys are part of the activity result. Anyone who can read activities in the organization can read them, including read-only users and every webhook endpoint that receives activity notifications. They are encrypted under your wrapping key, which Turnkey never holds, so their confidentiality depends on that key and on the unwrap template from step 1.
+</Warning>
+
+## Operating the Daemon
+
+### Task lifecycle
+
+1. An approved request becomes a **task**, queued for the external signer it names.
+2. A poll **claims** tasks, oldest first. A claimed task is never delivered again, to this Daemon or any other.
+3. The Daemon verifies the task, executes it on the HSM, and **posts a signed result**. Turnkey accepts the first result for a task and completes or fails the activity.
+
+Timing you should plan around:
+
+- **Tasks expire after five minutes.** The Daemon rejects a task whose Turnkey-signed timestamp is more than five minutes old. If the Daemon is offline for longer than that, it rejects the tasks queued in the meantime when it returns. Their activities stay pending until the timeout below, and you must submit those requests again.
+- **Unanswered tasks time out.** If no result arrives, Turnkey fails the task and its activity with `external signer task timed out`. The timeout is currently one hour.
+- **Tasks run one at a time.** A slow HSM operation or a retried result post delays the tasks queued behind it.
+- **Result posts are retried.** If a post gets no response, a 5xx, or a 429, the Daemon retries twice, after 250 ms and 1 s, with the same signed result.
+
+When a task fails after verification, the Daemon posts a failure and the activity fails with a generic message. The detailed error stays in the Daemon's logs.
+
+| Result code | Meaning |
+| --- | --- |
+| `1` | Execution failed, for example an HSM error. |
+| `2` | The task was authentic but invalid, for example a key on the wrong curve for the transaction. |
+| `3` | The Daemon does not support the requested activity or transaction type. |
+
+A task that fails verification gets no result at all, because the Daemon only signs results for tasks that Turnkey's enclave signed. Turnkey closes such a task with the timeout above.
+
+### Availability and scaling
+
+You can run more than one Daemon with the same Daemon signing key against the same wrapping key. Each task is claimed by exactly one poll, so Daemons do not need to coordinate.
+
+### Shutdown
+
+On `SIGTERM` or `SIGINT` the Daemon stops polling, posts the result of the task in flight, and closes its HSM sessions. It waits up to 10 seconds for HSM operations to drain, so give the container a termination grace period of at least 15 seconds; the examples above use 30. Tasks it had already claimed but not started are left unanswered and time out.
+
+### Revoke Turnkey's signing access
+
+Any one of these stops signing, and none of them needs Turnkey's cooperation:
+
+- Stop the Daemon.
+- Change or revoke the HSM user PIN, or disable the Daemon's HSM client.
+- Block the Daemon's egress to Turnkey.
+
+To remove the registration as well, submit a [Delete external signer](/api-reference/activities/delete-external-signer) activity. Turnkey fails every queued and in-flight task of that signer.
+
+<Warning>
+  A signer that still has keys can only be deleted with `deleteWithoutExport` set to `true`, which also deletes Turnkey's copies of the wrapped keys that signer created, including keys owned by other organizations in its family. Without your own backup of the signed key records, those keys are permanently lost.
+</Warning>
+
+### Troubleshooting
+
+| Symptom | Likely cause |
+| --- | --- |
+| The Daemon exits with `no token with serial ...` | `HSM_TOKEN_SERIAL` does not match a visible token. The error lists the serials the client can see. |
+| The Daemon exits with `C_Login` and a PIN error | Wrong, expired, or locked `HSM_PIN`. The Daemon does not retry a rejected PIN, so that it cannot lock the role. |
+| The Daemon exits with `unknown Turnkey environment` | `TURNKEY_ENVIRONMENT` is set to an unsupported value. Unset it. |
+| `poll cycle failed` with `external signers are not enabled for organization` | HSM Signing is not enabled for the organization. |
+| `poll cycle failed` with `authentication check failed` or `is not registered with organization` | The Daemon's public key is not registered as an external signer, or `ORGANIZATION_ID` is not the organization that registered it. |
+| `poll cycle failed` with a `timestamp_ms` error | The host clock is more than five minutes off. |
+| `task could not be verified` with a liveness error | The task is more than five minutes old, or the host clock is wrong. |
+| `task could not be verified` with `external signer public key mismatch` | The request's `externalSignerPubkey` is not written exactly as the Daemon's public key, in lowercase hex. |
+| `resolving wrapping key` with no matching object | No token-resident secret key has that `CKA_ID`. The error prints the ID in hex; compare it with the ASCII bytes of `externalSignerWrappingKeyId`. |
+| `resolving wrapping key` with an attribute name | The wrapping key fails a requirement from step 1. The error names the attribute. |
+| `C_WrapKey` fails | The partition does not allow private keys to be wrapped out. |
+| `CKR_MECHANISM_INVALID` on wrap or unwrap | `HSM_WRAP_MECHANISM` is not a mechanism your HSM supports for wrapping EC private keys. |
+| Key generation fails for one curve | The HSM or its current mode does not support that curve. |
+| The activity fails with `external signer task timed out` | No Daemon answered the task. Check that a Daemon is running with the key named in the request, and check its logs for a verification error. |
+
+## Security and protocol
+
+### Keys and trust anchors
+
+| Key | Held by | Role |
+| --- | --- | --- |
+| **Turnkey enclave signing key** (P-256) | The [secure enclave](/security/secure-enclaves) that runs Turnkey's policy engine. It is the signing half of that enclave's [Quorum Key](/security/quorum-deployments). | Signs every task. Its public key is compiled into the Daemon binary and cannot be set through configuration. |
+| **Daemon signing key** (P-256) | You | Authenticates the Daemon's API requests, and signs task results and key records. Its public key is registered in your organization data. |
+| **Wrapping key** (AES-256) | Your HSM | Encrypts every signing key. It is generated on the HSM and cannot be extracted. |
+| **HSM user PIN** | You | Lets the Daemon open sessions on the HSM. |
+| **Signing keys** (secp256k1, Ed25519) | Stored by Turnkey and by you, in wrapped form only | Usable only inside your HSM, for the duration of one signature. |
+
+The Turnkey enclave key is pinned in the binary on purpose. If it were configuration, anyone who controls the Daemon's deployment could substitute their own key and feed the Daemon tasks of their choosing. With the key compiled in, changing the trust anchor means running a different binary.
+
+### Protocol flow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Your application
+    participant T as Turnkey API
+    participant E as Turnkey enclaves
+    participant D as External Signer Daemon
+    participant H as Your HSM
+
+    C->>T: Stamped activity request naming the external signer
+    T->>E: Authenticate, evaluate policy, parse transaction
+    E-->>T: Enclave-signed task
+    T-->>C: Activity pending
+    D->>T: Poll for tasks (stamped with the Daemon signing key)
+    T-->>D: Enclave-signed task and, for signing, the key record
+    D->>D: Verify enclave signature, freshness, and key record
+    D->>H: Generate and wrap, or unwrap and sign
+    H-->>D: Wrapped key or signature
+    D->>T: Result signed with the Daemon signing key
+    T->>T: Verify result, complete the activity, broadcast if requested
+    C->>T: Get activity
+    T-->>C: Activity completed
+```
+
+**Steps 1 to 4: Turnkey rules on the request.** Your application submits an activity exactly as it would for a key held by Turnkey. Turnkey's enclaves authenticate the request, evaluate your policies, and parse the transaction. If the request is allowed and names an external signer, the enclave produces a signed task instead of the request going to Turnkey's own signer. Turnkey queues the task only if that signer is registered in your organization family. The task contains the full request, your organization ID, the external signer's public key, a new task ID, and a timestamp from the enclave's clock. For a broadcast activity where Turnkey fills in the nonce, gas, or blockhash, the task also contains the exact transaction Turnkey constructed and the enclave approved.
+
+For a signing request, the enclave first checks the key record of the key being used: it must be signed by an external signer registered in your organization family, belong to the requesting organization, and contain the `signWith` value from the request.
+
+**Steps 5 and 6: the Daemon polls.** The Daemon sends `POST /external_signer/v1/query/get_external_signer_tasks` with its organization ID, its public key, a batch size, and a timestamp. The request carries a [stamp](/api-reference/overview/stamps) made with the Daemon signing key under the scheme `SIGNATURE_SCHEME_EXTERNAL_SIGNER_P256`. Turnkey returns tasks only if the timestamp is within five minutes of its own clock, the stamp verifies against an external signer registered in the organization's data, and the stamp's key is the signer the request names. Turnkey never opens a connection to the Daemon.
+
+**Step 7: the Daemon verifies the task.** Before it touches the HSM, the Daemon checks, in this order:
+
+1. The task's signature verifies against the pinned Turnkey enclave key. The Daemon then decodes the task from the signed bytes and acts only on that decoded content, never on the unsigned copy in the API response.
+2. The task names this Daemon's own public key.
+3. The enclave's timestamp is at most five minutes old and at most 30 seconds in the future.
+4. For a signing task, a key record is attached. It must be signed by this Daemon's own key, name the same organization as the task and this Daemon as its signer, and every `signWith` in the request must be that record's private key ID or one of its addresses. For a key creation task, no key record may be attached.
+
+A task that fails any check is dropped without a result.
+
+**Steps 8 and 9: the HSM does the work.** See [Inside the HSM](#inside-the-hsm).
+
+**Steps 10 and 11: the Daemon returns a signed result.** The Daemon signs the result with the Daemon signing key and sends it to `POST /external_signer/v1/submit/post_external_signer_task_result`. Turnkey accepts it only if all of the following hold:
+
+1. The result's signature verifies, the request's stamp verifies, and both were made by the same registered external signer.
+2. The task exists, was issued to that signer, and has been claimed but not yet answered.
+3. The signed result names the task's ID, organization, and signer.
+4. The result is the kind the activity expects. A key creation result must carry one signed key record per requested key, each naming the task's organization and signer, with the curve, wrapping key ID, and address formats that were requested.
+
+Turnkey then completes the activity. For a transaction it combines the returned signature with the transaction the enclave approved, and for a broadcast activity it submits the signed transaction to the network. The first accepted result closes the task. A second result for the same task is rejected.
+
+### Inside the HSM
+
+All HSM work happens in PKCS#11 sessions logged in as `CKU_USER`.
+
+**Key creation**
+
+1. Find the wrapping key by `CKA_ID` and check its attributes.
+2. Generate the key pair as session objects, so that nothing is stored on the token. The private key is sensitive, so its value cannot be read, and extractable only so that it can be wrapped.
+3. Read the public key.
+4. Wrap the private key under the wrapping key with `C_WrapKey`. The encrypted blob is the only form in which the private key leaves the HSM.
+5. Destroy both session objects and confirm they are gone.
+6. Derive the requested addresses from the public key, sign a key record for the key, and return it.
+
+**Signing**
+
+1. Find the wrapping key by `CKA_ID` and check its attributes.
+2. Unwrap the blob from the key record with `C_UnwrapKey` into a session object that is sensitive, non-extractable, and not stored on the token. The wrapping key's unwrap template enforces the same attributes on the HSM's side, whatever the caller asks for.
+3. Sign with `CKM_ECDSA` over the 32-byte digest for secp256k1, or with `CKM_EDDSA` over the message for Ed25519.
+4. Check the signature against the public key in the key record. For secp256k1 the Daemon normalizes the signature to low S and recovers the public key from it; for Ed25519 it verifies the signature. A signature from any other key is discarded.
+5. Destroy the unwrapped key and confirm it is gone.
+
+If the Daemon cannot confirm that a session key was destroyed, it fails the task and closes that HSM session, which discards the session's objects.
+
+### Signature formats
+
+All four signatures are ECDSA over P-256 with SHA-256. The task, key record, and task result each travel in an envelope of `scheme`, `publicKey`, `message`, and `signature`, where `message` is the hex encoding of the exact bytes that were signed. Verifiers decode those bytes and never re-encode a message to compare it.
+
+| Signature | Made by | Scheme | Signed bytes |
+| --- | --- | --- | --- |
+| Request stamp | Daemon signing key | `SIGNATURE_SCHEME_EXTERNAL_SIGNER_P256` | The JSON request body. DER-encoded signature in the `X-Stamp` header. |
+| Task | Turnkey enclave key | `SIGNATURE_SCHEME_TK_QUORUM_P256_SIGNING_KEY` | The protobuf-encoded task. 64-byte `r‖s` signature. |
+| Key record | Daemon signing key | `SIGNATURE_SCHEME_TK_SIGNED_BLOB_P256` | `TURNKEY_EXTERNAL_SIGNER_KEY_RECORD_V1\n` followed by the protobuf-encoded key record. DER-encoded signature. |
+| Task result | Daemon signing key | `SIGNATURE_SCHEME_TK_SIGNED_BLOB_P256` | `TURNKEY_EXTERNAL_SIGNER_TASK_RESULT_V1\n` followed by the protobuf-encoded result. DER-encoded signature. |
+
+The prefixes separate the Daemon's signatures by purpose. A signature over a key record cannot be presented as a task result, and neither can be presented as a request stamp.
+
+To verify a `signedKeyRecord` from your backup: hex-decode `message`, prepend the key record prefix (including its trailing newline), hash with SHA-256, and verify the DER-encoded `signature` against your Daemon signing public key.
+
+### Replay protection
+
+- **Poll requests** carry a timestamp inside the stamped body and are rejected outside a five-minute window, so a captured request cannot be replayed later to claim tasks.
+- **Tasks** carry the enclave's timestamp inside the signed payload and are rejected by the Daemon after five minutes, so a captured task cannot be replayed to the Daemon later. The Daemon does not keep a record of task IDs: within that window, a task delivered twice yields a second signature over the same approved payload.
+- **Tasks are claimed once.** Turnkey moves a task from queued to claimed in one step and never delivers it again.
+- **Results** are accepted once per task, and only while the task is claimed and unanswered.
+
+### Security properties
+
+**What Turnkey holds.** The registered public key of your Daemon, and each signing key in wrapped form inside its signed key record. Turnkey never holds the wrapping key, the HSM PIN, or the Daemon signing key, and cannot unwrap a key or produce a signature without your Daemon and your HSM.
+
+**What each party can and cannot do**
+
+- **The Daemon acts only on tasks signed by a Turnkey enclave.** Turnkey's API servers and databases, and anything on the network path, can delay or drop a task but cannot create or alter one.
+- **A key record cannot be swapped.** It is signed by your Daemon signing key and names its organization and key, and both the Turnkey enclave and the Daemon check it against the request before every signature.
+- **Whoever holds the Daemon signing key can act as your external signer toward Turnkey.** They can claim tasks and post results, including the key records of newly created keys. They cannot make your HSM sign. Protect this key like any production signing credential.
+- **Whoever holds the HSM user PIN and a wrapped key can ask your HSM to sign with it.** The Daemon's checks guard against misconfiguration, not against a malicious PIN holder. What a PIN holder cannot do is extract a key in plaintext, provided the unwrap template from step 1 is in place.
+- **Wrapped keys are not secret from readers of your activities.** Their confidentiality rests on the wrapping key, not on access control in Turnkey.
+
+**Network.** All traffic is initiated by the Daemon, over HTTPS, to two endpoints on the Turnkey API. The Daemon listens on no port.
+
+## Related
+
+- [HSM Signing overview](/solutions/key-management/hsm-signing)
+- [Create external signer](/api-reference/activities/create-external-signer) and [Delete external signer](/api-reference/activities/delete-external-signer)
+- [Stamps](/api-reference/overview/stamps)
+- [Policies](/features/policies/overview)
+- [Secure enclaves](/security/secure-enclaves)
+- [Shared Responsibility Model](/security/shared-responsibility-model)
