@@ -121,6 +121,69 @@ mfaPolicy: {
 }
 ```
 
+### Require MFA for specific EIP-712 messages and all other raw payloads
+
+In this example, signing a USDC `Permit` on Ethereum mainnet requires a passkey and an existing session. Other EIP-712 messages require only a session.
+
+Policies can read `eth.eip_712` fields only when typed data is sent to [Sign raw payload](/api-reference/activities/sign-raw-payload) with `PAYLOAD_ENCODING_EIP712`. The first policy covers all other raw payload signing, including [Sign raw payloads](/api-reference/activities/sign-raw-payloads), with the same factors.
+
+``` ts
+// Signing raw payloads in a batch, or any single payload that is not sent as EIP-712 typed data, requires both session and passkey
+mfaPolicy: {
+  condition: "activity.kind == 'SIGN_RAW_PAYLOADS' || (activity.kind == 'SIGN_RAW_PAYLOAD' && activity.params.encoding != 'PAYLOAD_ENCODING_EIP712')",
+  requiredAuthenticationMethods: [
+    {
+      any: [
+        { type: "AUTHENTICATION_TYPE_SESSION" },
+      ]
+    },
+    {
+      any: [
+        { type: "AUTHENTICATION_TYPE_PASSKEY" },
+      ]
+    }
+  ],
+  order: 0,
+}
+
+// Signing a USDC `Permit` requires both session and passkey
+mfaPolicy: {
+  condition: "eth.eip_712.domain.chain_id == 1 && eth.eip_712.domain.verifying_contract == '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48' && eth.eip_712.primary_type == 'Permit'",
+  requiredAuthenticationMethods: [
+    {
+      any: [
+        { type: "AUTHENTICATION_TYPE_SESSION" },
+      ]
+    },
+    {
+      any: [
+        { type: "AUTHENTICATION_TYPE_PASSKEY" },
+      ]
+    }
+  ],
+  order: 1,
+}
+
+// Everything else only requires the session
+mfaPolicy: {
+  condition: "true",
+  requiredAuthenticationMethods: [
+    {
+      any: [
+        { type: "AUTHENTICATION_TYPE_SESSION" },
+      ]
+    }
+  ],
+  order: 2,
+}
+```
+
+<Note>
+  - Give the raw payload policy a lower `order` than every policy that reads `eth.eip_712`. Only the first matching policy applies.
+  - Require factors that are at least as strong as those in your `eth.eip_712` policies.
+  - The raw payload policy also applies to plain message signing, such as `signMessage` in `@turnkey/viem` and `@turnkey/ethers`, and to batches of EIP-712 messages.
+</Note>
+
 ### Two factor authentication, signing requires MFA every 15 minutes
 
 In this example, MFA is required for authentication. Signing requires MFA but, a session profile with a 15 minute expiration is used so that users only need to satisfy MFA every 15 minutes when signing.
